@@ -260,6 +260,24 @@ int main()
     CHECK(xo3->matchesIdcode(0x612BE043u) && xo3->package == "cabga256" && xo3->ball("PL2C") == "B1");
     CHECK(xo3->cells[759].func == CellFunc::Bidir && xo3->cells[759].port == "PT9A" && xo3->cells[759].ccell == 758 && xo3->cells[759].disval == '1');
 
+    // Gowin GW2AR-18: the ports are declared in upper case and named in lower case in the boundary register,
+    // the balls are pin numbers, SAMPLE and PRELOAD share a code.
+    {
+        std::string gerr;
+        const std::string gtext = readFile("tools/bsdl/gw2ar_18_qn88.bsdl");
+        if (!gtext.empty()) {
+            CHECK(lib.add(gtext, "gw2ar", gerr));
+            const auto gw = lib.entries().back().device;
+            CHECK(gw->irLength == 8 && gw->boundaryLength == 760 && gw->opcode("EXTEST") == "00000100" && gw->opcode("PRELOAD") == gw->opcode("SAMPLE"));
+            CHECK(gw->matchesIdcode(0x0000081Bu) && gw->package == "qn88");
+            CHECK(gw->cells[759].func == CellFunc::Bidir && gw->cells[759].port == "IOR29A" && gw->ball("IOR29A") != "");
+            const std::vector<PinDef> gdefs = buildPinDefs(*gw);
+            CHECK(gdefs.size() == 62);
+            for (const PinDef &pd : gdefs)
+                CHECK(!pd.ball.empty() && pd.cellIn >= 0 && pd.canDrive());
+        }
+    }
+
     // the pin definitions group the cells of one pin
     const std::vector<PinDef> zdefs = buildPinDefs(*zynq), cdefs = buildPinDefs(*cyc), xdefs = buildPinDefs(*xo3);
     CHECK(zdefs.size() > 300 && cdefs.size() > 400 && xdefs.size() == 203);

@@ -35,7 +35,9 @@ constexpr uint32_t kReadTimeoutMs = 3000;
 QString DeviceInfo::text() const
 {
     return QStringLiteral("%1  [%2]%3").arg(description.isEmpty() ? QObject::tr("FTDI device") : description, serial,
-                                             mpsse() ? QString() : QObject::tr("  (no MPSSE)"));
+                                             mpsse() ? QString()
+                                             : mpssePossible() ? QObject::tr("  (chip type %1, MPSSE is tried)").arg(type)
+                                                               : QObject::tr("  (chip type %1, no MPSSE)").arg(type));
 }
 
 Library &Library::instance()

@@ -12,11 +12,14 @@ using Handle = void *;
 
 struct DeviceInfo {
     int index = 0;
-    uint32_t type = 0;       // FT_DEVICE: 6 = FT2232H, 7 = FT4232H, 8 = FT232H
+    uint32_t type = 0;       // FT_DEVICE: 3 = unknown, 4 = FT2232C, 6 = FT2232H, 7 = FT4232H, 8 = FT232H
     QString serial;
     QString description;
     bool inUse = false;
     bool mpsse() const { return type == 6 || type == 7 || type == 8; }
+    // An older or an emulated FTDI chip (FT2232C, or a type that D2XX does not know: the USB-JTAG of Tang boards is such a
+    // thing, a microcontroller that plays an FT2232) may have an MPSSE too. Whether it does is decided by its answer.
+    bool mpssePossible() const { return type == 3 || type == 4; }
     QString text() const;    // for a list
 };
 

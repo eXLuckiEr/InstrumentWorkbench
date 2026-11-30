@@ -9,6 +9,7 @@ const char *typeName(uint32_t type)
     case 6: return "FT2232H";
     case 7: return "FT4232H";
     case 8: return "FT232H";
+    case 4: return "FT2232C";
     default: return "FTDI";
     }
 }
@@ -35,12 +36,14 @@ void FtdiJtagEndpoint::doOpen(const QVariantMap &config)
     }
     const QString wanted = config.value("device").toString().trimmed();
     const d2xx::DeviceInfo *chosen = nullptr;
-    for (const d2xx::DeviceInfo &d : devices) {
-        if (!d.mpsse())
-            continue;
-        if (wanted.isEmpty() || d.serial == wanted) {
-            chosen = &d;
-            break;
+    for (int pass = 0; pass < 2 && !chosen; ++pass) {   // the chips known to have an MPSSE first, then the ones that may have it
+        for (const d2xx::DeviceInfo &d : devices) {
+            if (pass == 0 ? !d.mpsse() : !d.mpssePossible())
+                continue;
+            if (wanted.isEmpty() || d.serial == wanted) {
+                chosen = &d;
+                break;
+            }
         }
     }
     if (!chosen) {

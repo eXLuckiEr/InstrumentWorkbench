@@ -500,6 +500,20 @@ inline bool parseBsdl(const std::string &text, Device &out, std::string &err)
             }
         }
     }
+    // VHDL does not care about the case of names: some files (Gowin) declare the ports in upper case and name them in the
+    // boundary register in lower case. The cells take the spelling of the declaration, so that everything else can compare names.
+    std::map<std::string, std::string> declared;   // lower case -> the name as declared
+    for (const auto &kv : d.ports)
+        declared.emplace(lower(kv.first), kv.first);
+    for (const auto &kv : d.pins)
+        declared.emplace(lower(kv.first), kv.first);
+    for (Cell &c : d.cells) {
+        if (c.port.empty() || d.ports.count(c.port) || d.pins.count(c.port))
+            continue;
+        const auto it = declared.find(lower(c.port));
+        if (it != declared.end())
+            c.port = it->second;
+    }
     out = d;
     return true;
 }
