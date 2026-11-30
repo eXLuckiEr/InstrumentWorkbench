@@ -18,9 +18,11 @@ add_library(iwp_sdk SHARED
     include/iwp/ifactories.h
     include/iwp/cancore.h
     include/iwp/canendpoint.h
+    include/iwp/jtagendpoint.h
     src/itransport.cpp
     src/endpoint.cpp
     src/canendpoint.cpp
+    src/jtagendpoint.cpp
     src/framers.cpp
     src/streamendpoint.cpp
     src/devicemodel.cpp

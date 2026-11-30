@@ -1,0 +1,301 @@
+// Run from the repo root:
+//   g++ -std=c++17 -Wall -Wextra -Iplugins/device/jtag tools/jtagcore_test.cpp -o /tmp/jtagcore_test && /tmp/jtagcore_test
+// Reads the real BSDL files of tools/bsdl (Zynq-7000, Cyclone V and its HPS, MachXO3) and runs the chain code
+// against a software model of a chain that is built from them.
+#include "virtualchain.h"
+
+#include <cstdio>
+#include <fstream>
+#include <sstream>
+
+#define CHECK(c) do{ if(!(c)){ printf("FAIL line %d: %s\n",__LINE__,#c); return 1;} }while(0)
+using namespace jtag;
+
+static std::string readFile(const std::string &p)
+{
+    std::ifstream f(p);
+    std::stringstream s;
+    s << f.rdbuf();
+    return s.str();
+}
+
+static std::shared_ptr<const Device> load(BsdlLibrary &lib, const std::string &name)
+{
+    std::string err;
+    const std::string text = readFile("tools/bsdl/" + name);
+    if (text.empty() || !lib.add(text, name, err)) {
+        printf("cannot read %s: %s\n", name.c_str(), err.c_str());
+        return nullptr;
+    }
+    return lib.entries().back().device;
+}
+
+// SAMPLE and PRELOAD often have the same code: the model names it by the first one in the file.
+static bool sampling(const VirtualDevice &d) { return d.instruction() == "SAMPLE" || d.instruction() == "PRELOAD"; }
+
+static std::string keyOf(const PinDef &p) { return p.index >= 0 ? p.port + "(" + std::to_string(p.index) + ")" : p.port; }
+
+// Puts a known pattern on the pins of a model device and checks that the snapshot shows it.
+static bool pinPattern(VirtualDevice &vd, const std::vector<PinDef> &defs, int salt)
+{
+    for (size_t i = 0; i < defs.size(); ++i) {
+        if (defs[i].cellIn >= 0)
+            vd.setLevel(keyOf(defs[i]), int((i + salt) % 3 == 0));
+        if (defs[i].cellCtl >= 0 || defs[i].alwaysDriven)
+            vd.setDriven(keyOf(defs[i]), (i + salt) % 5 == 0, int((i + salt) % 2));
+    }
+    return true;
+}
+
+static int checkPins(const std::vector<PinDef> &defs, const Bits &cells, int salt, int &checked)
+{
+    for (size_t i = 0; i < defs.size(); ++i) {
+        const PinState s = readPin(defs[i], cells);
+        if (defs[i].cellIn >= 0) {
+            if (s.level != int((i + salt) % 3 == 0)) {
+                printf("pin %s: level %d\n", keyOf(defs[i]).c_str(), s.level);
+                return 1;
+            }
+        }
+        if (defs[i].cellCtl >= 0 && (defs[i].disval == '0' || defs[i].disval == '1')) {
+            const bool wantDriven = (i + salt) % 5 == 0;
+            if (s.driving != wantDriven) {
+                printf("pin %s: driving %d, expected %d\n", keyOf(defs[i]).c_str(), s.driving, wantDriven);
+                return 1;
+            }
+            if (wantDriven && defs[i].cellOut >= 0 && s.outValue != int((i + salt) % 2)) {
+                printf("pin %s: out %d\n", keyOf(defs[i]).c_str(), s.outValue);
+                return 1;
+            }
+        }
+        ++checked;
+    }
+    return 0;
+}
+
+int main()
+{
+    // ---------------- TAP
+    CHECK(nextState(TapState::Reset, false) == TapState::Idle);
+    CHECK(nextState(TapState::SelectIR, true) == TapState::Reset);
+    for (int a = 0; a < 16; ++a)
+        for (int b = 0; b < 16; ++b) {
+            TapState s = TapState(a);
+            for (uint8_t tms : tmsPath(TapState(a), TapState(b)))
+                s = nextState(s, tms != 0);
+            CHECK(s == TapState(b));
+        }
+    CHECK(tmsPath(TapState::Idle, TapState::ShiftDR).size() == 3);
+    CHECK(tmsPath(TapState::Idle, TapState::ShiftIR).size() == 4);
+    CHECK(tmsPath(TapState::ShiftDR, TapState::ShiftDR).empty());
+
+    // ---------------- BSDL files
+    BsdlLibrary lib;
+    const auto zynq = load(lib, "XC7Z020_CLG484.bsdl");
+    const auto cyc = load(lib, "CYCLONE_V_5CSEMA5F31.bsdl");
+    const auto hps = load(lib, "CYCLONE_V_5CSEMA5F31_HPS.bsdl");
+    const auto xo3 = load(lib, "LCMXO3LF_9400C_XXBG256.bsdl");
+    CHECK(zynq && cyc && hps && xo3);
+
+    CHECK(zynq->irLength == 6 && zynq->boundaryLength == 1077 && zynq->opcode("sample") == "000001" && zynq->opcode("BYPASS") == "111111");
+    CHECK(zynq->package == "clg484" && zynq->irCapture == "XXXX01" && zynq->hasBoundary());
+    CHECK(zynq->matchesIdcode(0x23727093u) && zynq->matchesIdcode(0x03727093u) && !zynq->matchesIdcode(0x23727094u));
+    CHECK(zynq->ball("PS_MIO0") != "" && zynq->ball("CFGBVS_T13") == "T13");
+    CHECK(zynq->ports.at("GND").vector && zynq->pins.at("GND").size() == 63 && zynq->ball("GND", 1) == "A5" && zynq->ball("GND", 63) != "");
+    CHECK(zynq->tckMaxHz == 66.0e6);
+    CHECK(zynq->cells[1].func == CellFunc::Output3 && zynq->cells[1].ccell == 0 && zynq->cells[1].disval == '1');
+    CHECK(zynq->cells[0].func == CellFunc::ControlR && zynq->cells[0].port.empty());
+
+    CHECK(cyc->irLength == 10 && cyc->boundaryLength == 1485 && cyc->opcode("SAMPLE") == "0000000101" && cyc->irCapture == "0101010101");
+    CHECK(cyc->matchesIdcode(0x02D120DDu) && !cyc->matchesIdcode(0x23727093u));
+    CHECK(cyc->package == "fbga896" && cyc->ball("IOAE12") == "AE12");
+
+    CHECK(hps->irLength == 4 && !hps->hasBoundary() && hps->matchesIdcode(0x4BA00477u) && hps->opcode("IDCODE") == "1110");
+
+    CHECK(xo3->irLength == 8 && xo3->boundaryLength == 760 && xo3->opcode("SAMPLE") == "00011100" && xo3->opcode("PRELOAD") == "00011100");
+    CHECK(xo3->matchesIdcode(0x612BE043u) && xo3->package == "cabga256" && xo3->ball("PL2C") == "B1");
+    CHECK(xo3->cells[759].func == CellFunc::Bidir && xo3->cells[759].port == "PT9A" && xo3->cells[759].ccell == 758 && xo3->cells[759].disval == '1');
+
+    // the pin definitions group the cells of one pin
+    const std::vector<PinDef> zdefs = buildPinDefs(*zynq), cdefs = buildPinDefs(*cyc), xdefs = buildPinDefs(*xo3);
+    CHECK(zdefs.size() > 300 && cdefs.size() > 400 && xdefs.size() == 203);
+    CHECK(buildPinDefs(*hps).empty());
+
+    // the file lookup by IDCODE, the ARM port without a file
+    CHECK(lib.find(0x23727093u).device == zynq && lib.find(0x02D120DDu).device == cyc && lib.find(0x612BE043u).device == xo3);
+    CHECK(lib.find(0x4BA00477u).device == hps);
+    CHECK(lib.find(0x12345677u).device == nullptr);
+    CHECK(splitIdcode(0x23727093u).manufacturer == 0x049 && std::string(manufacturerName(0x049)) == "Xilinx");
+    {
+        BsdlLibrary empty;
+        const auto e = empty.find(0x4BA00477u);   // a Cortex-A9 debug port
+        CHECK(e.device && e.device->irLength == 4 && !e.device->hasBoundary());
+    }
+
+    // ---------------- the parser on small hand written files
+    {
+        const char *src =
+            "entity TINY is\n generic (PHYSICAL_PIN_MAP : string := \"PKG2\");\n"
+            " port (A, B : inout bit; D : in bit_vector (3 downto 0); VCC : linkage bit_vector (1 to 2); TCK : in bit);\n"
+            "attribute PIN_MAP of TINY : entity is PHYSICAL_PIN_MAP;\n"
+            "constant PKG1 : PIN_MAP_STRING := \"A:X1, B:X2, D:(Y3,Y2,Y1,Y0), VCC:(P1,P2), TCK:T1\";\n"
+            "constant PKG2 : PIN_MAP_STRING := \"A:K1,\" & \"B:K2, D:(M3,\" & \"M2,M1,M0), VCC:(Q1,Q2), TCK:T9\"; -- two packages\n"
+            "attribute INSTRUCTION_LENGTH of TINY : entity is 4;\n"
+            "attribute INSTRUCTION_OPCODE of TINY : entity is \"BYPASS (1111), \" & -- a comment; with a semicolon\n"
+            "  \"SAMPLE (0001), PRELOAD (0001, 0010), \" & \"IDCODE (1110)\";\n"
+            "attribute INSTRUCTION_CAPTURE of TINY : entity is \"0001\";\n"
+            "attribute IDCODE_REGISTER of TINY : entity is \"0001\" & \"0000000000000000\" & \"00000000101\" & \"1\";\n"
+            "attribute BOUNDARY_LENGTH of TINY : entity is 7;\n"
+            "attribute BOUNDARY_REGISTER of TINY : entity is\n"
+            " \"0 (BC_1, *, controlr, 1),\" &\n \"1 (BC_1, A, bidir, X, 0, 1, Z),\" &\n \"2 (BC_1, D(3), input, X),\" &\n"
+            " \"3 (BC_1, D(0), input, X),\" &\n \"4 (BC_1, B, output2, X),\" &\n \"5 (BC_1, *, internal, X),\" &\n \"6 (BC_1, TCK, clock, X)\";\n"
+            "end TINY;\n";
+        Device d;
+        std::string err;
+        CHECK(parseBsdl(src, d, err));
+        CHECK(d.entity == "TINY" && d.package == "pkg2" && d.irLength == 4 && d.boundaryLength == 7);
+        CHECK(d.ball("A") == "K1" && d.ball("B") == "K2" && d.ball("TCK") == "T9");
+        CHECK(d.ports.at("D").vector && d.ports.at("D").left == 3 && d.ports.at("D").right == 0);
+        CHECK(d.ball("D", 3) == "M3" && d.ball("D", 0) == "M0" && d.ball("D", 4) == "");   // downto: the first ball is bit 3
+        CHECK(d.ball("VCC", 2) == "Q2");
+        CHECK(d.opcode("PRELOAD") == "0001" && d.instructions.size() == 4);
+        CHECK(d.matchesIdcode(0x1000000Bu) && !d.matchesIdcode(0x1000000Au));
+        CHECK(d.cells[2].port == "D" && d.cells[2].portIndex == 3 && d.cells[3].portIndex == 0);
+        CHECK(d.cells[1].func == CellFunc::Bidir && d.cells[1].ccell == 0 && d.cells[6].func == CellFunc::Clock);
+        const std::vector<PinDef> defs = buildPinDefs(d);
+        CHECK(defs.size() == 5 && defs[0].port == "A" && defs[0].cellIn == 1 && defs[0].cellCtl == 0);   // A, D(3), D(0), B, TCK
+        Bits cells = {1, 1, 0, 1, 1, 0, 0};   // the control cell is 1 = the disable value of A: A is not driven
+        CHECK(!readPin(defs[0], cells).driving && readPin(defs[0], cells).level == 1);
+        cells[0] = 0;
+        CHECK(readPin(defs[0], cells).driving);
+        CHECK(readPin(defs[3], cells).driving && readPin(defs[3], cells).level == 1);   // B: output2 only, level = what it drives
+        CHECK(readPin(defs[1], cells).level == 0 && readPin(defs[2], cells).level == 1);
+
+        std::string e2;
+        CHECK(!parseBsdl("entity X is\nend X;\n", d, e2) && !e2.empty());
+        std::string bad = src;
+        bad.replace(bad.find("is 7;"), 5, "is 8;");
+        CHECK(!parseBsdl(bad, d, e2) && e2.find("BOUNDARY_LENGTH") != std::string::npos);
+        std::string noBr = src;
+        noBr.replace(noBr.find("BOUNDARY_REGISTER"), 17, "SOMETHING_ELSE___");
+        CHECK(!parseBsdl(noBr, d, e2));
+    }
+
+    // ---------------- Zynq chain: ARM debug port + PL, read with SAMPLE
+    {
+        VirtualChain model;
+        const auto dap = std::make_shared<const Device>(makeArmDap());
+        model.add(dap, 0x4BA00477u);                       // device 0, closest to TDO
+        VirtualDevice &pl = model.add(zynq, 0x23727093u);  // device 1
+        pinPattern(pl, zdefs, 1);
+
+        Chain chain(model);
+        Detected det;
+        std::string err;
+        CHECK(chain.detect(det, err));
+        CHECK(det.size() == 2 && det.hasId[0] && det.id[0] == 0x4BA00477u && det.id[1] == 0x23727093u);
+
+        std::vector<ChainDevice> devs;
+        for (size_t i = 0; i < det.size(); ++i) {
+            ChainDevice d;
+            d.hasId = det.hasId[i];
+            d.idcode = det.id[i];
+            const BsdlLibrary::Entry e = lib.find(det.id[i]);
+            d.bsdl = e.device;
+            d.source = e.source;
+            devs.push_back(d);
+        }
+        CHECK(devs[0].bsdl == hps && devs[1].bsdl == zynq);   // the HPS file describes the ARM port here
+        int total = 0;
+        CHECK(chain.measureIr(total, err) && total == 4 + 6);
+        CHECK(chain.checkIrCapture(devs, err));
+
+        std::vector<Bits> cells;
+        CHECK(chain.sample(devs, cells, err));
+        CHECK(cells.size() == 2 && cells[0].empty() && cells[1].size() == 1077);
+        int checked = 0;
+        CHECK(checkPins(zdefs, cells[1], 1, checked) == 0 && checked == int(zdefs.size()));
+        CHECK(sampling(model.device(1)) && model.device(0).instruction() == "BYPASS");
+
+        // a second read does not load the instruction again; the pins moved
+        const size_t before = model.clocks();
+        pinPattern(pl, zdefs, 2);
+        CHECK(chain.sample(devs, cells, err));
+        const size_t oneRead = model.clocks() - before;
+        CHECK(oneRead < 1077 + 1 + 20);
+        checked = 0;
+        CHECK(checkPins(zdefs, cells[1], 2, checked) == 0);
+    }
+
+    // ---------------- Cyclone V SoC (FPGA + HPS) and MachXO3, a device without IDCODE
+    {
+        VirtualChain model;
+        VirtualDevice &fpga = model.add(cyc, 0x02D120DDu);
+        model.add(hps, 0x4BA00477u);
+        VirtualDevice &lat = model.add(xo3, 0x612BE043u);
+        auto plain = std::make_shared<Device>();   // a CPLD that has no IDCODE and no boundary register
+        plain->entity = "PLAIN";
+        plain->irLength = 5;
+        plain->irCapture = "XXX01";
+        plain->instructions = {{"BYPASS", {"11111"}}};
+        model.add(plain, 0, false);
+        pinPattern(fpga, cdefs, 0);
+        pinPattern(lat, xdefs, 3);
+
+        Chain chain(model);
+        Detected det;
+        std::string err;
+        CHECK(chain.detect(det, err));
+        CHECK(det.size() == 4 && det.id[0] == 0x02D120DDu && det.id[1] == 0x4BA00477u && det.id[2] == 0x612BE043u && !det.hasId[3]);
+
+        std::vector<ChainDevice> devs(4);
+        for (size_t i = 0; i < 4; ++i) {
+            devs[i].hasId = det.hasId[i];
+            devs[i].idcode = det.id[i];
+            const BsdlLibrary::Entry e = lib.find(det.id[i]);
+            devs[i].bsdl = e.device;
+        }
+        CHECK(!devs[3].bsdl);
+        CHECK(!chain.checkIrCapture(devs, err));   // the length of the last one is not known
+        int total = 0;
+        CHECK(chain.measureIr(total, err) && total == 10 + 4 + 8 + 5);
+        devs[3].manualIr = total - (10 + 4 + 8);   // the only unknown device takes what is left
+        CHECK(devs[3].manualIr == 5);
+        CHECK(chain.checkIrCapture(devs, err));
+
+        std::vector<Bits> cells;
+        CHECK(chain.sample(devs, cells, err));
+        CHECK(cells.size() == 4 && cells[0].size() == 1485 && cells[1].empty() && cells[2].size() == 760 && cells[3].empty());
+        int n1 = 0, n2 = 0;
+        CHECK(checkPins(cdefs, cells[0], 0, n1) == 0 && n1 == int(cdefs.size()));
+        CHECK(checkPins(xdefs, cells[2], 3, n2) == 0 && n2 == int(xdefs.size()));
+        CHECK(sampling(fpga) && sampling(lat) && model.device(3).instruction() == "BYPASS");
+
+        // a wrong file for a device is caught by the instruction capture check
+        std::vector<ChainDevice> wrong = devs;
+        wrong[0].bsdl = zynq;   // 6 bits instead of 10
+        CHECK(!chain.checkIrCapture(wrong, err));
+        std::vector<ChainDevice> swapped = devs;
+        swapped[0].bsdl = xo3;   // 8 bits instead of 10, capture XXXXXX01
+        swapped[2].bsdl = cyc;
+        CHECK(!chain.checkIrCapture(swapped, err));
+    }
+
+    // ---------------- no cable
+    {
+        VirtualChain model;
+        model.add(zynq, 0x23727093u);
+        Chain chain(model);
+        Detected det;
+        std::string err;
+        model.breakTdo(1);
+        CHECK(!chain.detect(det, err) && err.find("stuck at 1") != std::string::npos);
+        model.breakTdo(0);
+        CHECK(!chain.detect(det, err) && err.find("stuck at 0") != std::string::npos);
+        model.breakTdo(-1);
+        CHECK(chain.detect(det, err) && det.size() == 1);
+    }
+
+    printf("ALL OK\n");
+    return 0;
+}
