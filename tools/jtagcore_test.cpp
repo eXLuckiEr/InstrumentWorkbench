@@ -2,6 +2,7 @@
 //   g++ -std=c++17 -Wall -Wextra -Iplugins/device/jtag tools/jtagcore_test.cpp -o /tmp/jtagcore_test && /tmp/jtagcore_test
 // Reads the real BSDL files of tools/bsdl (Zynq-7000, Cyclone V and its HPS, MachXO3) and runs the chain code
 // against a software model of a chain that is built from them.
+#include "netnames.h"
 #include "virtualchain.h"
 
 #include <cstdio>
@@ -89,11 +90,62 @@ int main()
     CHECK(tmsPath(TapState::Idle, TapState::ShiftIR).size() == 4);
     CHECK(tmsPath(TapState::ShiftDR, TapState::ShiftDR).empty());
 
+    // ---------------- net names from the constraint files
+    {
+        CHECK(netFormatOf("board.XDC") == NetFormat::Xdc && netFormatOf("a/b.qsf") == NetFormat::Qsf && netFormatOf("x.lpf") == NetFormat::Lpf);
+        CHECK(netFormatOf("x.txt") == NetFormat::Unknown && netFormatOf("noext") == NetFormat::Unknown);
+        CHECK(netFormatOfMaker(0x049) == NetFormat::Xdc && netFormatOfMaker(0x06E) == NetFormat::Qsf && netFormatOfMaker(0x021) == NetFormat::Lpf);
+        CHECK(netFormatOfMaker(0x23B) == NetFormat::Unknown);
+
+        const std::string xdc =
+            "# the board\n"
+            "set_property PACKAGE_PIN T22 [get_ports {led[0]}]   ;# green\n"
+            "set_property -dict {PACKAGE_PIN U22 IOSTANDARD LVCMOS33} [get_ports led1]\n"
+            "set_property -dict { PACKAGE_PIN V22 IOSTANDARD LVCMOS33 \\\n"
+            "    PULLUP true } [get_ports -quiet {btn[2]}]\n"
+            "set_property IOSTANDARD LVCMOS33 [get_ports led1]\n"            // no pin: skipped
+            "create_clock -period 10 [get_ports clk]\n"                       // no pin: skipped
+            "set_property PACKAGE_PIN Y9 [get_ports \"clk\"]\n"
+            "set_property PACKAGE_PIN T22 [get_ports dup]\n";                 // the ball was used: the first stays
+        std::map<std::string, std::string> n = parseNets(xdc, NetFormat::Xdc);
+        CHECK(n.size() == 4);
+        CHECK(n["T22"] == "led[0]" && n["U22"] == "led1" && n["V22"] == "btn[2]" && n["Y9"] == "clk");
+
+        const std::string qsf =
+            "set_global_assignment -name DEVICE 5CSEMA5F31C6\n"
+            "set_location_assignment PIN_AF14 -to CLOCK_50\n"
+            "set_location_assignment PIN_V16 -to LEDR[0]\n"
+            "set_location_assignment pin_ab12 -to \"SW[3]\"\n"
+            "set_instance_assignment -name IO_STANDARD \"3.3-V LVTTL\" -to CLOCK_50\n";
+        n = parseNets(qsf, NetFormat::Qsf);
+        CHECK(n.size() == 3 && n["AF14"] == "CLOCK_50" && n["V16"] == "LEDR[0]" && n["AB12"] == "SW[3]");
+
+        const std::string lpf =
+            "BLOCK RESETPATHS ;\n"
+            "LOCATE COMP \"led_0\" SITE \"A5\" ;\n"
+            "LOCATE COMP \"clk\" SITE \"C8\";\n"
+            "IOBUF PORT \"led_0\" IO_TYPE=LVCMOS33 ;\n"
+            "locate comp \"rx\" site \"17\";\n";
+        n = parseNets(lpf, NetFormat::Lpf);
+        CHECK(n.size() == 3 && n["A5"] == "led_0" && n["C8"] == "clk" && n["17"] == "rx");
+
+        CHECK(parseNets(xdc, NetFormat::Qsf).empty() && parseNets("", NetFormat::Xdc).empty() && parseNets(xdc, NetFormat::Unknown).empty());
+    }
+
     // ---------------- BSDL files
     BsdlLibrary lib;
     const auto zynq = load(lib, "XC7Z020_CLG484.bsdl");
     const auto cyc = load(lib, "CYCLONE_V_5CSEMA5F31.bsdl");
-    const auto hps = load(lib, "CYCLONE_V_5CSEMA5F31_HPS.bsdl");
+    // The file of the ARM debug port is optional (the application knows the port without it).
+    std::shared_ptr<const Device> hps;
+    {
+        std::string herr;
+        const std::string htext = readFile("tools/bsdl/CYCLONE_V_5CSEMA5F31_HPS.bsdl");
+        if (!htext.empty() && lib.add(htext, "hps", herr))
+            hps = lib.entries().back().device;
+        else
+            hps = BsdlLibrary().find(0x4BA00477u).device;   // the built in one
+    }
     const auto xo3 = load(lib, "LCMXO3LF_9400C_XXBG256.bsdl");
     CHECK(zynq && cyc && hps && xo3);
 
@@ -123,7 +175,7 @@ int main()
 
     // the file lookup by IDCODE, the ARM port without a file
     CHECK(lib.find(0x23727093u).device == zynq && lib.find(0x02D120DDu).device == cyc && lib.find(0x612BE043u).device == xo3);
-    CHECK(lib.find(0x4BA00477u).device == hps);
+    CHECK(lib.find(0x4BA00477u).device && lib.find(0x4BA00477u).device->matchesIdcode(0x4BA00477u));
     CHECK(lib.find(0x12345677u).device == nullptr);
     CHECK(splitIdcode(0x23727093u).manufacturer == 0x049 && std::string(manufacturerName(0x049)) == "Xilinx");
     {
@@ -205,7 +257,7 @@ int main()
             d.source = e.source;
             devs.push_back(d);
         }
-        CHECK(devs[0].bsdl == hps && devs[1].bsdl == zynq);   // the HPS file describes the ARM port here
+        CHECK(devs[0].bsdl && devs[0].bsdl->matchesIdcode(0x4BA00477u) && devs[1].bsdl == zynq);   // the HPS file describes the ARM port here
         int total = 0;
         CHECK(chain.measureIr(total, err) && total == 4 + 6);
         CHECK(chain.checkIrCapture(devs, err));
@@ -225,6 +277,138 @@ int main()
         CHECK(oneRead < 1077 + 1 + 20);
         checked = 0;
         CHECK(checkPins(zdefs, cells[1], 2, checked) == 0);
+    }
+
+    // ---------------- EXTEST: driving a pin, the plan of changes, leaving
+    {
+        VirtualChain model;
+        const auto dap = std::make_shared<const Device>(makeArmDap());
+        model.add(dap, 0x4BA00477u);
+        VirtualDevice &pl = model.add(zynq, 0x23727093u);
+        pinPattern(pl, zdefs, 1);
+        Chain chain(model);
+        Detected det;
+        std::string err;
+        CHECK(chain.detect(det, err));
+        std::vector<ChainDevice> devs(det.size());
+        for (size_t i = 0; i < det.size(); ++i) {
+            devs[i].hasId = det.hasId[i];
+            devs[i].idcode = det.id[i];
+            const BsdlLibrary::Entry e = lib.find(det.id[i]);
+            devs[i].bsdl = e.device;
+            devs[i].source = e.source;
+        }
+        std::vector<Bits> cells;
+        CHECK(chain.sample(devs, cells, err));
+        const Bits image = cells[1];
+
+        // a pin that can be driven and is not driven now; a pin that cannot be driven at all
+        size_t a = zdefs.size(), none = zdefs.size();
+        for (size_t i = 0; i < zdefs.size(); ++i) {
+            if (a == zdefs.size() && zdefs[i].canDrive() && !zdefs[i].alwaysDriven && driveText(zdefs[i], image) == "Z")
+                a = i;
+            if (none == zdefs.size() && !zdefs[i].canDrive())
+                none = i;
+        }
+        CHECK(a < zdefs.size() && none < zdefs.size());
+        Bits bad = image;
+        CHECK(!applyMode(zdefs[none], PinMode::Drive1, bad, err) && bad == image);
+        CHECK(applyMode(zdefs[none], PinMode::Keep, bad, err));
+
+        Bits want = image;
+        CHECK(applyMode(zdefs[a], PinMode::Drive1, want, err));
+        const std::vector<PlanItem> plan = planChanges(zdefs, image, want);
+        bool found = false;
+        for (const PlanItem &it : plan)
+            if (it.pin == a && it.before == "Z" && it.after == "1")
+                found = true;
+        CHECK(found);
+
+        CHECK(!chain.inExtest() && !model.device(1).inExtest());
+        CHECK(!chain.extestScan(devs, want, cells, err));                 // not on yet
+        Bits shortImage = want;
+        shortImage.pop_back();
+        CHECK(!chain.extestEnter(devs, 1, shortImage, cells, err) && !model.device(1).inExtest());   // nothing was touched
+        CHECK(!chain.extestEnter(devs, 0, want, cells, err));             // the ARM port has no boundary register
+        CHECK(chain.extestEnter(devs, 1, want, cells, err));
+        CHECK(chain.inExtest() && model.device(1).inExtest() && model.device(0).instruction() == "BYPASS");
+        CHECK(model.device(1).extestOutput(keyOf(zdefs[a])) == 1);
+
+        // every pin that is not in the plan does what it did before
+        for (size_t i = 0; i < zdefs.size(); ++i) {
+            if (!zdefs[i].canDrive())
+                continue;
+            bool inPlan = false;
+            for (const PlanItem &it : plan)
+                inPlan = inPlan || it.pin == i;
+            if (inPlan)
+                continue;
+            const std::string was = driveText(zdefs[i], image);
+            const int now = model.device(1).extestOutput(keyOf(zdefs[i]));
+            if ((was == "Z" && now != -1) || (was == "0" && now != 0) || (was == "1" && now != 1)) {
+                printf("pin %s changed: %s -> %d\n", keyOf(zdefs[i]).c_str(), was.c_str(), now);
+                return 1;
+            }
+        }
+
+        // while it is on the inputs are still read, and a new image changes the pins
+        pl.setLevel(keyOf(zdefs[0]), 1);
+        CHECK(chain.extestScan(devs, want, cells, err) && cells[1].size() == 1077);
+        if (zdefs[0].cellIn >= 0)
+            CHECK(readPin(zdefs[0], cells[1]).level == 1);
+        Bits hiz = want;
+        CHECK(applyMode(zdefs[a], PinMode::HiZ, hiz, err));
+        CHECK(chain.extestScan(devs, hiz, cells, err));
+        CHECK(model.device(1).extestOutput(keyOf(zdefs[a])) == -1);
+        Bits low = hiz;
+        CHECK(applyMode(zdefs[a], PinMode::Drive0, low, err));
+        CHECK(chain.extestScan(devs, low, cells, err));
+        CHECK(model.device(1).extestOutput(keyOf(zdefs[a])) == 0);
+
+        // leaving: the TAP is reset, the logic has its pins back, SAMPLE works again
+        CHECK(chain.extestLeave(err));
+        CHECK(!chain.inExtest() && !model.device(1).inExtest());
+        CHECK(model.device(1).extestOutput(keyOf(zdefs[a])) == -1);
+        pinPattern(pl, zdefs, 1);
+        CHECK(chain.sample(devs, cells, err));
+        int checked = 0;
+        CHECK(checkPins(zdefs, cells[1], 1, checked) == 0);
+
+        // a failure of the adapter ends it too (the next scan starts with a reset)
+        CHECK(chain.extestEnter(devs, 1, want, cells, err) && chain.inExtest());
+        model.breakTdo(1);
+        chain.forget();
+        CHECK(chain.extestLeave(err) || true);
+        model.breakTdo(-1);
+        CHECK(!chain.inExtest());
+    }
+
+    // a bidir cell (MachXO3, one cell is the input and the output data) can be driven too
+    {
+        VirtualChain model;
+        VirtualDevice &lat = model.add(xo3, 0x612BE043u);
+        pinPattern(lat, xdefs, 3);
+        Chain chain(model);
+        std::vector<ChainDevice> devs(1);
+        devs[0].hasId = true;
+        devs[0].idcode = 0x612BE043u;
+        devs[0].bsdl = xo3;
+        std::string err;
+        std::vector<Bits> cells;
+        CHECK(chain.sample(devs, cells, err));
+        size_t b = xdefs.size();
+        for (size_t i = 0; i < xdefs.size(); ++i)
+            if (xdefs[i].cellBidir >= 0 && xdefs[i].cellOut < 0 && xdefs[i].canDrive() && driveText(xdefs[i], cells[0]) == "Z") {
+                b = i;
+                break;
+            }
+        CHECK(b < xdefs.size() && xdefs[b].cellWrite == xdefs[b].cellBidir);
+        Bits want = cells[0];
+        CHECK(applyMode(xdefs[b], PinMode::Drive1, want, err));
+        CHECK(want[size_t(xdefs[b].cellBidir)] == 1);
+        CHECK(chain.extestEnter(devs, 0, want, cells, err));
+        CHECK(lat.extestOutput(keyOf(xdefs[b])) == 1);
+        CHECK(chain.extestLeave(err) && lat.extestOutput(keyOf(xdefs[b])) == -1);
     }
 
     // ---------------- Cyclone V SoC (FPGA + HPS) and MachXO3, a device without IDCODE

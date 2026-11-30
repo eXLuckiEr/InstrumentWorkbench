@@ -26,6 +26,7 @@ void PinTableModel::setPins(const QVariantList &pins)
         if (index >= 0)
             p.port += QStringLiteral("(%1)").arg(index);
         p.ball = m.value(QStringLiteral("ball")).toString();
+        p.net = m.value(QStringLiteral("net")).toString();
         m_pins.append(p);
     }
     m_values.fill(0, m_pins.size());
@@ -63,7 +64,7 @@ QVector<int> PinTableModel::visibleRows() const
         const Pin &p = m_pins[i];
         if (m_device >= 0 && p.dev != m_device)
             continue;
-        if (!f.isEmpty() && !p.ball.contains(f, Qt::CaseInsensitive) && !p.port.contains(f, Qt::CaseInsensitive))
+        if (!f.isEmpty() && !p.ball.contains(f, Qt::CaseInsensitive) && !p.port.contains(f, Qt::CaseInsensitive) && !p.net.contains(f, Qt::CaseInsensitive))
             continue;
         if (m_onlyChanged && m_changes[i] == 0)
             continue;
@@ -143,6 +144,7 @@ QVariant PinTableModel::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole:
         switch (index.column()) {
         case Ball: return m_pins[pin].ball;
+        case Net: return m_pins[pin].net;
         case Port: return m_pins[pin].port;
         case Level: return levelText(pin);
         case Mode: return modeText(pin);
@@ -167,6 +169,7 @@ QVariant PinTableModel::headerData(int section, Qt::Orientation orientation, int
         return {};
     switch (section) {
     case Ball: return tr("Ball");
+    case Net: return tr("Net");
     case Port: return tr("Pin");
     case Level: return tr("Level");
     case Mode: return tr("Mode");
@@ -177,8 +180,8 @@ QVariant PinTableModel::headerData(int section, Qt::Orientation orientation, int
 
 QString PinTableModel::toCsv() const
 {
-    QString out = QStringLiteral("ball,pin,level,mode,changes\n");
+    QString out = QStringLiteral("ball,net,pin,level,mode,changes\n");
     for (int pin : m_rows)
-        out += QStringLiteral("%1,%2,%3,%4,%5\n").arg(m_pins[pin].ball, m_pins[pin].port, levelText(pin), modeText(pin)).arg(m_changes[pin]);
+        out += QStringLiteral("%1,%2,%3,%4,%5,%6\n").arg(m_pins[pin].ball, m_pins[pin].net, m_pins[pin].port, levelText(pin), modeText(pin)).arg(m_changes[pin]);
     return out;
 }

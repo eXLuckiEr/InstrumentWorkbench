@@ -12,7 +12,7 @@ class PinTableModel : public QAbstractTableModel
 {
     Q_OBJECT
 public:
-    enum Column { Ball, Port, Level, Mode, Changes, ColumnCount };
+    enum Column { Ball, Net, Port, Level, Mode, Changes, ColumnCount };
 
     explicit PinTableModel(QObject *parent = nullptr);
 
@@ -20,7 +20,7 @@ public:
     void setValues(const QByteArray &values);
 
     void setDevice(int dev);                 // -1: all
-    void setFilter(const QString &text);     // a part of the ball or of the name of the port
+    void setFilter(const QString &text);     // a part of the ball, of the name of the net or of the port
     void setOnlyChanged(bool on);
     void setOnlyDriven(bool on);
     void resetCounters();
@@ -37,6 +37,7 @@ private:
         int dev = 0;
         QString port;
         QString ball;
+        QString net;     // the name of the net from the constraint files, may be empty
     };
     QVector<int> visibleRows() const;
     void applyRows();

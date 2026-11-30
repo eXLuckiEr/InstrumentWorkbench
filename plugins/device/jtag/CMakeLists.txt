@@ -11,5 +11,10 @@ iwp_add_plugin(iwp_jtag
         jtagsettings.cpp
         pintablemodel.h
         pintablemodel.cpp
+        controltablemodel.h
+        controltablemodel.cpp
+        ballmapwidget.h
+        ballmapwidget.cpp
         bsdl.h
+        netnames.h
         jtagchain.h)

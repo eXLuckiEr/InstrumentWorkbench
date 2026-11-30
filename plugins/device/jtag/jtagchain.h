@@ -121,7 +121,7 @@ inline Device makeArmDap()
     d.irLength = 4;
     d.irCapture = "XX01";
     d.instructions = {{"BYPASS", {"1111"}}, {"IDCODE", {"1110"}}, {"ABORT", {"1000"}}, {"DPACC", {"1010"}}, {"APACC", {"1011"}}};
-    d.idcode = "XXXXXXXXXXXXXXXX" "XXXXXXXXXXX" "1";   // told apart by the manufacturer only, see BsdlLibrary
+    d.idcode = std::string(31, 'X') + "1";   // 32 characters; told apart by the manufacturer only, see BsdlLibrary
     return d;
 }
 
@@ -191,6 +191,10 @@ struct PinDef {
     int cellCtl = -1;         // the control cell of the output
     char disval = 'X';
     bool alwaysDriven = false;
+    int cellBidir = -1;       // a bidir cell is the input and the output data in one
+    int cellWrite = -1;       // the cell that holds the data the pin drives in EXTEST (cellOut, or the bidir cell)
+    // True when EXTEST can drive the pin: it has output data and either is always driven or has a control cell.
+    bool canDrive() const { return cellWrite >= 0 && (alwaysDriven || (cellCtl >= 0 && (disval == '0' || disval == '1'))); }
 };
 
 struct PinState {
@@ -224,6 +228,7 @@ inline std::vector<PinDef> buildPinDefs(const Device &d)
             break;
         case CellFunc::Bidir:
             p.cellIn = c.index;
+            p.cellBidir = c.index;
             p.cellOut = -1;
             p.cellCtl = c.ccell;
             p.disval = c.disval;
@@ -241,6 +246,8 @@ inline std::vector<PinDef> buildPinDefs(const Device &d)
             break;
         }
     }
+    for (PinDef &p : defs)
+        p.cellWrite = p.cellOut >= 0 ? p.cellOut : p.cellBidir;
     return defs;
 }
 
@@ -252,11 +259,71 @@ inline PinState readPin(const PinDef &p, const Bits &cells)
         s.driving = true;
     else if (p.cellCtl >= 0 && (p.disval == '0' || p.disval == '1'))
         s.driving = bit(p.cellCtl) != (p.disval == '1' ? 1 : 0);
-    s.outValue = bit(p.cellOut);
+    s.outValue = bit(p.cellWrite);
     s.level = bit(p.cellIn);
     if (s.level < 0 && s.driving)
         s.level = s.outValue;   // an output-only pin: what the device drives is what is there
     return s;
+}
+
+// ---------------------------------------------------------------- driving pins (EXTEST)
+
+enum class PinMode { Keep, Drive0, Drive1, HiZ };
+
+// Puts what the user wants for one pin into the image of the boundary register (cell 0 first). Only the cells of
+// that pin change; a control cell that other pins share changes their state too, planChanges() shows that.
+inline bool applyMode(const PinDef &p, PinMode mode, Bits &image, std::string &err)
+{
+    if (mode == PinMode::Keep)
+        return true;
+    if (!p.canDrive()) {
+        err = "the pin " + p.port + " cannot be driven (it is an input, or the file has no output cell for it)";
+        return false;
+    }
+    if (size_t(p.cellWrite) >= image.size() || (p.cellCtl >= 0 && size_t(p.cellCtl) >= image.size())) {
+        err = "the pin " + p.port + " is outside the boundary register";
+        return false;
+    }
+    if (mode == PinMode::HiZ) {
+        if (p.alwaysDriven || p.cellCtl < 0) {
+            err = "the pin " + p.port + " has no control cell: it cannot be switched to high impedance";
+            return false;
+        }
+        image[size_t(p.cellCtl)] = p.disval == '1' ? 1 : 0;
+        return true;
+    }
+    image[size_t(p.cellWrite)] = mode == PinMode::Drive1 ? 1 : 0;
+    if (p.cellCtl >= 0)
+        image[size_t(p.cellCtl)] = p.disval == '1' ? 0 : 1;   // the value that is not "disable"
+    return true;
+}
+
+// What a pin does with the image: "0", "1" (driven) or "Z" (not driven, the pin is an input).
+inline std::string driveText(const PinDef &p, const Bits &image)
+{
+    const PinState s = readPin(p, image);
+    if (!s.driving)
+        return "Z";
+    return s.outValue == 1 ? "1" : (s.outValue == 0 ? "0" : "?");
+}
+
+struct PlanItem {
+    size_t pin = 0;           // index in the definitions
+    std::string before, after;
+};
+
+// Every pin whose behaviour differs between two images: the ones that were asked for and the ones that share a control cell.
+inline std::vector<PlanItem> planChanges(const std::vector<PinDef> &defs, const Bits &before, const Bits &after)
+{
+    std::vector<PlanItem> out;
+    for (size_t i = 0; i < defs.size(); ++i) {
+        if (!defs[i].canDrive())
+            continue;
+        const std::string a = driveText(defs[i], before), b = driveText(defs[i], after);
+        if (a != b)
+            out.push_back({i, a, b});
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------- the chain
@@ -281,6 +348,7 @@ public:
             return false;
         m_state = TapState::Idle;
         m_loaded = false;   // the reset selects IDCODE again
+        m_extest = false;   // and the logic has its pins back
         return true;
     }
 
@@ -400,13 +468,46 @@ public:
         Bits tdo;
         if (!scan(false, Bits(total, 0), tdo, err))
             return false;
-        size_t at = 0;
-        for (const ChainDevice &d : devs) {
-            if (d.sampleable())
-                cells.emplace_back(tdo.begin() + long(at), tdo.begin() + long(at) + d.drLength());
-            else
-                cells.emplace_back();
-            at += size_t(d.drLength());
+        splitCells(devs, tdo, cells);
+        return true;
+    }
+
+    // The instruction a device gets when nothing special is asked: SAMPLE (or PRELOAD) when it has a boundary
+    // register, else BYPASS. MSB first.
+    static bool defaultCode(const std::vector<ChainDevice> &devs, size_t i, std::string &code, std::string &err)
+    {
+        const ChainDevice &d = devs[i];
+        if (d.irLength() <= 0)
+            return fail(err, "device " + std::to_string(i) + ": the instruction length is unknown");
+        if (d.sampleable()) {
+            code = d.bsdl->opcode("SAMPLE");
+            if (code.empty())
+                code = d.bsdl->opcode("PRELOAD");
+            if (code.empty())
+                return fail(err, "device " + std::to_string(i) + " has neither SAMPLE nor PRELOAD");
+        } else if (d.bsdl && d.bsdl->hasInstruction("BYPASS")) {
+            code = d.bsdl->opcode("BYPASS");
+        } else {
+            code = std::string(size_t(d.irLength()), '1');
+        }
+        return true;
+    }
+
+    // The bits of all instruction registers: `target` gets the instruction `name`, the others their default.
+    static bool irBits(const std::vector<ChainDevice> &devs, int target, const char *name, Bits &ir, std::string &err)
+    {
+        ir.clear();
+        for (size_t i = 0; i < devs.size(); ++i) {
+            std::string code;
+            if (int(i) == target) {
+                code = devs[i].bsdl ? devs[i].bsdl->opcode(name) : std::string();
+                if (code.empty())
+                    return fail(err, "device " + std::to_string(i) + " has no " + name + " instruction");
+            } else if (!defaultCode(devs, i, code, err)) {
+                return false;
+            }
+            for (int b = 0; b < devs[i].irLength(); ++b)   // the LSB goes first
+                ir.push_back(code[size_t(code.size() - 1 - size_t(b))] == '1' ? 1 : 0);
         }
         return true;
     }
@@ -418,30 +519,65 @@ public:
         if (!force && m_loaded)
             return true;
         Bits ir;
-        for (size_t i = 0; i < devs.size(); ++i) {
-            const ChainDevice &d = devs[i];
-            if (d.irLength() <= 0)
-                return fail(err, "device " + std::to_string(i) + ": the instruction length is unknown");
-            std::string code;
-            if (d.sampleable()) {
-                code = d.bsdl->opcode("SAMPLE");
-                if (code.empty())
-                    code = d.bsdl->opcode("PRELOAD");
-                if (code.empty())
-                    return fail(err, "device " + std::to_string(i) + " has neither SAMPLE nor PRELOAD");
-            } else if (d.bsdl && d.bsdl->hasInstruction("BYPASS")) {
-                code = d.bsdl->opcode("BYPASS");
-            } else {
-                code = std::string(size_t(d.irLength()), '1');
-            }
-            for (int b = 0; b < d.irLength(); ++b)   // the LSB goes first
-                ir.push_back(code[size_t(code.size() - 1 - size_t(b))] == '1' ? 1 : 0);
-        }
+        if (!irBits(devs, -1, "", ir, err))
+            return false;
         Bits tdo;
         if (!reset(err) || !scan(true, ir, tdo, err))
             return false;
         m_loaded = true;
         return true;
+    }
+
+    // ---- EXTEST: the first time the application WRITES to the pins. Only one device is driven; the others are
+    // still sampled. While it is on, the logic of the device is cut off from its pins.
+    bool inExtest() const { return m_extest; }
+
+    // 1. PRELOAD of `image` (the pins do not change yet), 2. EXTEST (the pins now follow the image), 3. one scan.
+    // `image` is the boundary register of device `target`, cell 0 first; take it from a sample() to start with the
+    // state the pins are in now. `cells` is what the scan captured, as in sample().
+    bool extestEnter(const std::vector<ChainDevice> &devs, size_t target, const Bits &image, std::vector<Bits> &cells, std::string &err)
+    {
+        cells.clear();
+        m_extest = false;
+        if (target >= devs.size() || !devs[target].sampleable())
+            return fail(err, "that device has no boundary register");
+        const Device &b = *devs[target].bsdl;
+        if (!b.hasInstruction("EXTEST"))
+            return fail(err, "that device has no EXTEST instruction");
+        if (int(image.size()) != b.boundaryLength)
+            return fail(err, "the image has the wrong length");
+        Bits ir, tdo;
+        if (!irBits(devs, int(target), b.hasInstruction("PRELOAD") ? "PRELOAD" : "SAMPLE", ir, err) || !scan(true, ir, tdo, err))
+            return false;
+        if (!scan(false, dataFor(devs, target, image), tdo, err))
+            return false;
+        if (!irBits(devs, int(target), "EXTEST", ir, err) || !scan(true, ir, tdo, err))
+            return false;
+        m_extest = true;
+        m_target = target;
+        return extestScan(devs, image, cells, err);
+    }
+
+    // One scan while EXTEST is on: shifts `image` in (it stays on the pins) and returns what was captured.
+    bool extestScan(const std::vector<ChainDevice> &devs, const Bits &image, std::vector<Bits> &cells, std::string &err)
+    {
+        cells.clear();
+        if (!m_extest)
+            return fail(err, "EXTEST is not on");
+        Bits tdo;
+        if (!scan(false, dataFor(devs, m_target, image), tdo, err)) {
+            m_extest = false;   // what the chain holds is not known any more
+            return false;
+        }
+        splitCells(devs, tdo, cells);
+        return true;
+    }
+
+    // Puts the TAPs into Test-Logic-Reset (TMS high five times): EXTEST ends and the logic gets its pins back.
+    bool extestLeave(std::string &err)
+    {
+        m_extest = false;
+        return reset(err);
     }
 
     // One scan of the instruction or data register, from Run-Test/Idle back to Run-Test/Idle (through Update).
@@ -484,6 +620,32 @@ public:
     void forget() { m_state = TapState::Unknown; m_loaded = false; }
 
 private:
+    // The bits that go into the data registers: the image for `target`, zeros for the others.
+    static Bits dataFor(const std::vector<ChainDevice> &devs, size_t target, const Bits &image)
+    {
+        Bits tdi;
+        for (size_t i = 0; i < devs.size(); ++i) {
+            if (i == target)
+                tdi.insert(tdi.end(), image.begin(), image.end());
+            else
+                tdi.insert(tdi.end(), size_t(devs[i].drLength()), 0);
+        }
+        return tdi;
+    }
+
+    static void splitCells(const std::vector<ChainDevice> &devs, const Bits &tdo, std::vector<Bits> &cells)
+    {
+        cells.clear();
+        size_t at = 0;
+        for (const ChainDevice &d : devs) {
+            if (d.sampleable())
+                cells.emplace_back(tdo.begin() + long(at), tdo.begin() + long(at) + d.drLength());
+            else
+                cells.emplace_back();
+            at += size_t(d.drLength());
+        }
+    }
+
     static bool fail(std::string &err, const std::string &msg)
     {
         err = msg;
@@ -497,6 +659,7 @@ private:
             err = e.empty() ? std::string("the adapter failed") : e;
             m_state = TapState::Unknown;
             m_loaded = false;
+            m_extest = false;
             return false;
         }
         if (tdo.size() != tms.size()) {
@@ -510,6 +673,8 @@ private:
     IAdapter &m_a;
     TapState m_state = TapState::Unknown;
     bool m_loaded = false;          // the SAMPLE instruction is in place
+    bool m_extest = false;          // EXTEST is on for m_target
+    size_t m_target = 0;
 };
 
 } // namespace jtag

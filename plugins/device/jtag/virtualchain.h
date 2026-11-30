@@ -82,6 +82,33 @@ public:
             m_dr.assign(1, 0);
         }
     }
+    // Update-DR: PRELOAD (and SAMPLE, EXTEST) load the update latches of the boundary register
+    void updateDr()
+    {
+        if ((m_instruction == "SAMPLE" || m_instruction == "PRELOAD" || m_instruction == "EXTEST") && m_dr.size() == m_dev->cells.size())
+            m_latch = m_dr;
+    }
+    // What the model puts on a pin while EXTEST is on: 0 or 1, or -1 when it does not drive it (or EXTEST is off).
+    int extestOutput(const std::string &pin) const
+    {
+        if (m_instruction != "EXTEST" || m_latch.size() != m_dev->cells.size())
+            return -1;
+        for (const Cell &c : m_dev->cells) {
+            if (key(c) != pin)
+                continue;
+            const bool data = c.func == CellFunc::Output2 || c.func == CellFunc::Output3 || c.func == CellFunc::Bidir;
+            if (!data)
+                continue;
+            if (c.func == CellFunc::Output2)
+                return m_latch[size_t(c.index)];
+            if (c.ccell < 0 || size_t(c.ccell) >= m_latch.size())
+                return -1;
+            const int disable = c.disval == '1' ? 1 : 0;
+            return m_latch[size_t(c.ccell)] == disable ? -1 : int(m_latch[size_t(c.index)]);
+        }
+        return -1;
+    }
+    bool inExtest() const { return m_instruction == "EXTEST"; }
     uint8_t out(bool ir) const { return ir ? m_ir.front() : m_dr.front(); }
     void shift(bool ir, uint8_t in)
     {
@@ -126,7 +153,7 @@ private:
     uint32_t m_id;
     bool m_hasId;
     std::string m_instruction;
-    Bits m_ir, m_dr;
+    Bits m_ir, m_dr, m_latch;
     std::map<std::string, int> m_levels, m_out;
     std::set<std::string> m_driven;
     std::map<int, std::pair<std::string, char>> m_controlOf;   // control cell -> (pin, value that disables)
@@ -180,6 +207,10 @@ public:
             case TapState::CaptureDR:
                 for (VirtualDevice &d : m_devs)
                     d.captureDr();
+                break;
+            case TapState::UpdateDR:
+                for (VirtualDevice &d : m_devs)
+                    d.updateDr();
                 break;
             default:
                 break;
