@@ -3,9 +3,11 @@
 // Reads the real BSDL files of tools/bsdl (Zynq-7000, Cyclone V and its HPS, MachXO3) and runs the chain code
 // against a software model of a chain that is built from them.
 #include "netnames.h"
+#include "usbblaster.h"
 #include "virtualchain.h"
 
 #include <cstdio>
+#include <deque>
 #include <fstream>
 #include <sstream>
 
@@ -72,6 +74,96 @@ static int checkPins(const std::vector<PinDef> &defs, const Bits &cells, int sal
         ++checked;
     }
     return 0;
+}
+
+
+// ---------------- a model of the USB-Blaster (II) in front of a VirtualChain: it understands the bytes of the protocol
+using namespace jtag::blaster;
+
+struct BlasterModel : IBlasterPipe {
+    VirtualChain &chain;
+    bool needCopy;
+    int tms = 0, tdi = 0, tck = 0;
+    int shiftLeft = 0;
+    bool shiftRead = false;
+    size_t headerPacket = 0;
+    std::deque<uint8_t> pending, ready;
+    bool badPacket = false;
+    size_t bytesWritten = 0;
+    BlasterModel(VirtualChain &c, bool copy) : chain(c), needCopy(copy) {}
+
+    int clockOnce(int m, int d)
+    {
+        Bits out;
+        chain.shift(Bits{uint8_t(m)}, Bits{uint8_t(d)}, out, nullptr);
+        return out[0] & 1;
+    }
+    bool write(const uint8_t *data, size_t n, std::string &) override
+    {
+        bytesWritten += n;
+        for (size_t i = 0; i < n; ++i) {
+            const uint8_t b = data[i];
+            if (shiftLeft > 0) {
+                if (i / kPacket != headerPacket)
+                    badPacket = true;   // the data of a header left its USB packet
+                uint8_t tdoByte = 0;
+                for (int k = 0; k < 8; ++k)
+                    tdoByte = uint8_t(tdoByte | (clockOnce(tms, (b >> k) & 1) << k));
+                if (shiftRead)
+                    (needCopy ? pending : ready).push_back(tdoByte);
+                --shiftLeft;
+            } else if (b == kCopyTdo) {
+                while (!pending.empty()) {
+                    ready.push_back(pending.front());
+                    pending.pop_front();
+                }
+            } else if (b & kShift) {
+                shiftLeft = b & 0x3F;
+                shiftRead = (b & kRead) != 0;
+                headerPacket = i / kPacket;
+            } else {
+                const int newTck = b & kTck;
+                tms = (b >> 1) & 1;
+                tdi = (b >> 4) & 1;
+                if (!tck && newTck) {
+                    const int level = clockOnce(tms, tdi);
+                    if (b & kRead)
+                        (needCopy ? pending : ready).push_back(uint8_t(level));
+                }
+                tck = newTck;
+            }
+        }
+        return true;
+    }
+    bool read(uint8_t *data, size_t n, std::string &err) override
+    {
+        if (ready.size() < n) {
+            err = "the cable did not answer (a missing 0x5F?)";
+            return false;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            data[i] = ready.front();
+            ready.pop_front();
+        }
+        return true;
+    }
+};
+
+static std::string hexRecord(uint8_t type, uint16_t addr, const std::vector<uint8_t> &data)
+{
+    std::vector<uint8_t> r = {uint8_t(data.size()), uint8_t(addr >> 8), uint8_t(addr & 0xFF), type};
+    r.insert(r.end(), data.begin(), data.end());
+    uint8_t sum = 0;
+    for (uint8_t b : r)
+        sum = uint8_t(sum + b);
+    r.push_back(uint8_t(0x100 - sum));
+    std::string s = ":";
+    char buf[4];
+    for (uint8_t b : r) {
+        snprintf(buf, sizeof buf, "%02X", b);
+        s += buf;
+    }
+    return s + "\n";
 }
 
 int main()
@@ -409,6 +501,144 @@ int main()
         CHECK(chain.extestEnter(devs, 0, want, cells, err));
         CHECK(lat.extestOutput(keyOf(xdefs[b])) == 1);
         CHECK(chain.extestLeave(err) && lat.extestOutput(keyOf(xdefs[b])) == -1);
+    }
+
+
+    // ---------------- USB-Blaster (II): the same chain through the bytes of the protocol
+    {
+        using namespace blaster;
+        // 1. detect, measure, read, with and without the 0x5F command
+        for (int variant = 0; variant < 2; ++variant) {
+            const bool copy = variant == 0;
+            VirtualChain chainModel;
+            const auto dap = std::make_shared<const Device>(makeArmDap());
+            chainModel.add(dap, 0x4BA00477u);
+            VirtualDevice &pl = chainModel.add(zynq, 0x23727093u);
+            pinPattern(pl, zdefs, 1);
+            BlasterModel pipe(chainModel, copy);
+            BlasterAdapter adapter(pipe, copy);
+            std::string err;
+            CHECK(adapter.init(err));
+            CHECK(chainModel.clocks() == 0);   // the idle packet clocks nothing
+
+            Chain chain(adapter);
+            Detected det;
+            CHECK(chain.detect(det, err));
+            CHECK(det.size() == 2 && det.id[0] == 0x4BA00477u && det.id[1] == 0x23727093u);
+            std::vector<ChainDevice> devs(det.size());
+            for (size_t i = 0; i < det.size(); ++i) {
+                devs[i].hasId = det.hasId[i];
+                devs[i].idcode = det.id[i];
+                const BsdlLibrary::Entry e = lib.find(det.id[i]);
+                devs[i].bsdl = e.device;
+                devs[i].source = e.source;
+            }
+            int total = 0;
+            CHECK(chain.measureIr(total, err) && total == 10);
+            CHECK(chain.checkIrCapture(devs, err));
+            std::vector<Bits> cells;
+            CHECK(chain.sample(devs, cells, err));
+            int checked = 0;
+            CHECK(cells[1].size() == 1077 && checkPins(zdefs, cells[1], 1, checked) == 0);
+            CHECK(!pipe.badPacket);
+        }
+        // a cable that needs 0x5F, driven without it, says so instead of returning garbage
+        {
+            VirtualChain chainModel;
+            chainModel.add(zynq, 0x23727093u);
+            BlasterModel pipe(chainModel, true);
+            BlasterAdapter adapter(pipe, false);
+            Chain chain(adapter);
+            Detected det;
+            std::string err;
+            CHECK(!chain.detect(det, err) && !err.empty());
+        }
+        // 2. the same random clocks through the adapter and straight into a model: the same TDO
+        {
+            VirtualChain a, b;
+            for (VirtualChain *c : {&a, &b}) {
+                c->add(std::make_shared<const Device>(makeArmDap()), 0x4BA00477u);
+                pinPattern(c->add(zynq, 0x23727093u), zdefs, 4);
+            }
+            BlasterModel pipe(a, true);
+            BlasterAdapter adapter(pipe, true);
+            unsigned seed = 12345;
+            auto rnd = [&seed] { seed = seed * 1103515245u + 12345u; return (seed >> 16) & 0x7FFF; };
+            for (int round = 0; round < 300; ++round) {
+                Bits tms, tdi;
+                const int pieces = 1 + int(rnd() % 4);
+                for (int p = 0; p < pieces; ++p) {
+                    if (rnd() % 3 == 0) {   // a long run with TMS low: byte-shift mode
+                        const size_t len = 16 + rnd() % 300;
+                        for (size_t k = 0; k < len; ++k) {
+                            tms.push_back(0);
+                            tdi.push_back(uint8_t(rnd() & 1));
+                        }
+                    } else {
+                        const size_t len = 1 + rnd() % 40;
+                        for (size_t k = 0; k < len; ++k) {
+                            tms.push_back(uint8_t(rnd() % 4 == 0));
+                            tdi.push_back(uint8_t(rnd() & 1));
+                        }
+                    }
+                }
+                if (rnd() % 5 == 0) {   // now and then get to Shift-DR and stay there with a long run
+                    for (uint8_t v : {1, 0, 0}) {
+                        tms.push_back(v);
+                        tdi.push_back(0);
+                    }
+                    for (int k = 0; k < 400; ++k) {
+                        tms.push_back(0);
+                        tdi.push_back(uint8_t(rnd() & 1));
+                    }
+                }
+                Bits viaCable, direct;
+                std::string err;
+                CHECK(adapter.shift(tms, tdi, viaCable, &err));
+                CHECK(b.shift(tms, tdi, direct, nullptr));
+                if (viaCable != direct) {
+                    printf("round %d: TDO differs (%zu clocks)\n", round, tms.size());
+                    return 1;
+                }
+            }
+            CHECK(!pipe.badPacket);
+        }
+        // 3. leaving the cable: one zero byte
+        {
+            VirtualChain c;
+            BlasterModel pipe(c, true);
+            BlasterAdapter adapter(pipe, true);
+            std::string err;
+            CHECK(adapter.release(err) && pipe.bytesWritten == 1);
+        }
+        // 4. the firmware file
+        {
+            std::vector<HexSection> sections;
+            std::string err;
+            const std::string good = hexRecord(0x00, 0x0000, {1, 2, 3, 4}) + hexRecord(0x00, 0x0004, {5, 6}) + hexRecord(0x00, 0x1000, {9})
+                                     + hexRecord(0x04, 0, {0, 0}) + hexRecord(0x01, 0, {});
+            CHECK(parseIntelHex(good, sections, err));
+            CHECK(sections.size() == 2 && sections[0].address == 0 && sections[0].data.size() == 6 && sections[0].data[5] == 6);   // the first two records are one run
+            CHECK(sections[1].address == 0x1000 && sections[1].data.size() == 1);
+            CHECK(hexFitsFx2(sections, err));
+            // the extended address moves the data
+            const std::string moved = hexRecord(0x04, 0, {0x00, 0x01}) + hexRecord(0x00, 0x0010, {7}) + hexRecord(0x01, 0, {});
+            CHECK(parseIntelHex(moved, sections, err) && sections[0].address == 0x10010);
+            CHECK(!hexFitsFx2(sections, err) && err.find("outside") != std::string::npos);
+            std::string badSum = hexRecord(0x00, 0, {1, 2});
+            badSum[badSum.size() - 3] = badSum[badSum.size() - 3] == '0' ? '1' : '0';   // spoil the checksum
+            CHECK(!parseIntelHex(badSum, sections, err) && err.find("checksum") != std::string::npos);
+            CHECK(!parseIntelHex("hello\n", sections, err));
+            CHECK(!parseIntelHex("", sections, err));
+            // the file of Quartus: comment lines at the start and commented-out records
+            {
+                const std::string r = hexRecord(0x00, 0x0010, {1, 2});
+                CHECK(parseIntelHex("# blaster_6810.hex\n# Version = 1.42\n" + r + "#" + hexRecord(0x00, 0x0040, {9}) + hexRecord(0x01, 0, {}), sections, err));
+                CHECK(sections.size() == 1 && sections[0].address == 0x10 && sections[0].data.size() == 2);
+            }
+            // a CRLF file with a blank line
+            CHECK(parseIntelHex(hexRecord(0x00, 0, {1}).substr(0, hexRecord(0x00, 0, {1}).size() - 1) + "\r\n\r\n", sections, err));
+        }
     }
 
     // ---------------- Cyclone V SoC (FPGA + HPS) and MachXO3, a device without IDCODE

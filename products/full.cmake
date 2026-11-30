@@ -10,6 +10,7 @@ set(IWP_PLUGINS
     endpoint/cansim
     endpoint/xvc
     endpoint/ftdijtag
+    endpoint/usbblaster
     device/console
     device/can
     device/mksservo

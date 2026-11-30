@@ -3,6 +3,8 @@
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 
 #include "d2xx.h"
@@ -16,15 +18,39 @@ FtdiJtagConfigEditor::FtdiJtagConfigEditor(QWidget *parent) : iwp::FormConfigEdi
 
     auto *cable = new QComboBox;
     cable->setEditable(true);
-    cable->addItem(tr("the first FTDI chip with MPSSE"), QString());
-    QString error;
-    for (const d2xx::DeviceInfo &d : d2xx::Library::instance().devices(&error))
-        if (d.mpsse())
-            cable->addItem(d.text(), d.serial);
-    if (!error.isEmpty())
-        cable->setToolTip(error);
     cable->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     cable->setMinimumContentsLength(12);
+
+    // Reads the list of the connected cables again (D2XX asks the driver every time). What was chosen stays chosen,
+    // also when the cable is not connected at the moment.
+    auto scan = [cable] {
+        const QVariant chosen = cable->currentData();
+        const QString chosenText = cable->currentText();
+        const QSignalBlocker blocker(cable);
+        cable->clear();
+        cable->addItem(tr("the first FTDI chip with MPSSE"), QString());
+        QString error;
+        int found = 0;
+        for (const d2xx::DeviceInfo &d : d2xx::Library::instance().devices(&error))
+            if (d.mpsse()) {
+                cable->addItem(d.text(), d.serial);
+                ++found;
+            }
+        cable->setToolTip(!error.isEmpty() ? error : found == 0 ? tr("No FTDI cable with MPSSE was found. Connect it and press Rescan.")
+                                                                : tr("%n FTDI cable(s) found", nullptr, found));
+        const int at = chosen.isValid() ? cable->findData(chosen) : -1;
+        if (at >= 0)
+            cable->setCurrentIndex(at);
+        else if (!chosenText.isEmpty() && cable->findText(chosenText) < 0)
+            cable->setEditText(chosenText);   // a cable that is not connected now (or a typed serial) stays in the settings
+        else
+            cable->setCurrentIndex(0);
+    };
+    scan();
+
+    auto *rescan = new QPushButton(tr("Rescan"));
+    rescan->setToolTip(tr("Look for the connected cables again"));
+    connect(rescan, &QPushButton::clicked, this, [scan] { scan(); });
 
     auto *tck = new QSpinBox;
     tck->setRange(1, 30000);
@@ -42,6 +68,7 @@ FtdiJtagConfigEditor::FtdiJtagConfigEditor(QWidget *parent) : iwp::FormConfigEdi
 
     row->addWidget(new QLabel(tr("Cable")));
     row->addWidget(cable, 1);
+    row->addWidget(rescan);
     row->addWidget(new QLabel(tr("TCK")));
     row->addWidget(tck);
     row->addWidget(new QLabel(tr("Pins")));
