@@ -1,0 +1,7 @@
+{
+    "id": "xvc",
+    "name": "JTAG cable over XVC (TCP)",
+    "kind": "endpoint",
+    "version": "0.1.0",
+    "apiVersion": 6
+}

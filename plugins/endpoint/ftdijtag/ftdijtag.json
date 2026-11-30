@@ -1,0 +1,7 @@
+{
+    "id": "ftdijtag",
+    "name": "JTAG cable on an FTDI MPSSE chip",
+    "kind": "endpoint",
+    "version": "0.1.0",
+    "apiVersion": 6
+}

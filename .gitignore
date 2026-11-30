@@ -5,3 +5,8 @@ CMakeUserPresets.json
 .vscode/
 *.user
 dist/
+
+# Vendor files for the manual JTAG test: not kept in the repository
+tools/bsdl/*.bsdl
+tools/bsdl/*.bsd
+tools/bsdl/*.hex

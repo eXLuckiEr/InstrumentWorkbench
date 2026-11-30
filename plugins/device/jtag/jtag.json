@@ -1,0 +1,9 @@
+{
+    "id": "jtag",
+    "name": "JTAG boundary scan (pins of FPGAs and CPLDs)",
+    "kind": "device",
+    "group": "tools",
+    "order": 6,
+    "version": "0.1.0",
+    "apiVersion": 6
+}

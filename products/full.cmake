@@ -8,6 +8,9 @@ set(IWP_PLUGINS
     endpoint/sshshell
     endpoint/canslcan
     endpoint/cansim
+    endpoint/xvc
+    endpoint/ftdijtag
+    endpoint/usbblaster
     device/console
     device/can
     device/mksservo
@@ -18,4 +21,5 @@ set(IWP_PLUGINS
     device/redfish
     device/linuxhost
     device/nge103b
+    device/jtag
 )

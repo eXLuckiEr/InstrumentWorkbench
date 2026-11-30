@@ -1,0 +1,7 @@
+{
+    "id": "usbblaster",
+    "name": "JTAG cable: Intel USB-Blaster II",
+    "kind": "endpoint",
+    "version": "0.1.0",
+    "apiVersion": 6
+}
