@@ -1,7 +1,8 @@
 // Run from the repo root:
 //   g++ -std=c++17 -Wall -Wextra -Iplugins/device/jtag tools/jtagcore_test.cpp -o /tmp/jtagcore_test && /tmp/jtagcore_test
-// Reads the real BSDL files of tools/bsdl (Zynq-7000, Cyclone V and its HPS, MachXO3) and runs the chain code
-// against a software model of a chain that is built from them.
+// Manual test, not part of CI: the vendor BSDL files are not kept in the repository (see tools/bsdl/README.md).
+// Reads the real BSDL files of tools/bsdl (Zynq-7000, Cyclone V and its HPS, MachXO3, optionally Gowin GW2AR-18)
+// and runs the chain code against a software model of a chain that is built from them.
 #include "netnames.h"
 #include "usbblaster.h"
 #include "virtualchain.h"
@@ -168,6 +169,17 @@ static std::string hexRecord(uint8_t type, uint16_t addr, const std::vector<uint
 
 int main()
 {
+    // Without the BSDL files the test cannot run: say so instead of failing somewhere in the middle.
+    {
+        std::string missing;
+        for (const char *n : {"XC7Z020_CLG484.bsdl", "CYCLONE_V_5CSEMA5F31.bsdl", "LCMXO3LF_9400C_XXBG256.bsdl"})
+            if (readFile(std::string("tools/bsdl/") + n).empty())
+                missing += std::string("\n  tools/bsdl/") + n;
+        if (!missing.empty()) {
+            printf("The BSDL files are missing (run from the repo root, see tools/bsdl/README.md):%s\n", missing.c_str());
+            return 2;
+        }
+    }
     // ---------------- TAP
     CHECK(nextState(TapState::Reset, false) == TapState::Idle);
     CHECK(nextState(TapState::SelectIR, true) == TapState::Reset);

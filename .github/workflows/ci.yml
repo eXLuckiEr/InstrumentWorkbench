@@ -48,10 +48,8 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Iplugins/device/hwmon tools/hwmoncore_test.cpp -o /tmp/hwmoncore_test
           /tmp/hwmoncore_test
-      - name: jtagcore_test
-        run: |
-          g++ -std=c++17 -Wall -Wextra -Iplugins/device/jtag tools/jtagcore_test.cpp -o /tmp/jtagcore_test
-          /tmp/jtagcore_test   # reads tools/bsdl, so it runs from the repo root
+      # tools/jtagcore_test.cpp is not run here: it needs vendor BSDL files that are not kept in the repository
+      # (see tools/bsdl/README.md). Run it by hand.
 
   build:
     name: Build (${{ matrix.name }})
