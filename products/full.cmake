@@ -2,6 +2,7 @@
 set(IWP_PLUGINS
     transport/tcp
     transport/serial
+    transport/hid
     transport/sim
     endpoint/http
     endpoint/ssh
@@ -21,5 +22,6 @@ set(IWP_PLUGINS
     device/redfish
     device/linuxhost
     device/nge103b
+    device/ut61eplus
     device/jtag
 )
