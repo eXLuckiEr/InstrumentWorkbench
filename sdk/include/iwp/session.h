@@ -28,6 +28,8 @@ public:
     ~PollScheduler() override;
 
     void add(const QString &name, int periodMs, Runner runner);
+    // Changes the period of a task; a running task restarts its countdown with the new period.
+    void setPeriod(const QString &name, int periodMs);
     void start();
     void stop();
 
@@ -101,6 +103,8 @@ protected:
     // Cyclic query. The handler runs for every answer (also for errors).
     void poll(const QString &name, int periodMs, const QString &role,
               const QByteArray &command, ResponseHandler handler);
+    // Changes the period of a cyclic query added with poll() (for a period the user can set).
+    void setPollPeriod(const QString &name, int periodMs);
 
 private:
     enum class State { Idle, Starting, Running, Offline, Failed };

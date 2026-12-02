@@ -1,0 +1,8 @@
+{
+    "id": "ut61eplus",
+    "name": "UNI-T UT61E+ multimeter",
+    "kind": "device",
+    "group": "instruments",
+    "version": "0.1.0",
+    "apiVersion": 6
+}

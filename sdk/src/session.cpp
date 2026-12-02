@@ -32,6 +32,17 @@ void PollScheduler::add(const QString &name, int periodMs, Runner runner)
         raw->timer->start(periodMs);
 }
 
+void PollScheduler::setPeriod(const QString &name, int periodMs)
+{
+    for (auto &t : m_tasks) {
+        if (t->name != name)
+            continue;
+        t->periodMs = periodMs;
+        if (m_running)
+            t->timer->start(periodMs);
+    }
+}
+
 void PollScheduler::tick(Task *task)
 {
     if (!m_running || task->busy)
@@ -307,6 +318,11 @@ void SessionBase::poll(const QString &name, int periodMs, const QString &role,
             done();
         });
     });
+}
+
+void SessionBase::setPollPeriod(const QString &name, int periodMs)
+{
+    m_scheduler->setPeriod(name, periodMs);
 }
 
 } // namespace iwp
