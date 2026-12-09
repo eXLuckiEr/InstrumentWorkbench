@@ -44,21 +44,21 @@ int main(){
         }
         // indexAtColumns == per-column indexAtTime (also for ranges that start before/after the data)
         for (int k=0;k<20;++k){
-            const int n = 1 + int(rng()%700);
-            double t0 = s.time(s.first()) - 1.0 + double(rng()%3000)/1000.0, step = double(rng()%2000+1)/1000.0/n;
-            std::vector<int64_t> out(size_t(n)+1);
-            double tl = t0 + step*n + 1e-9;
-            s.indexAtColumns(t0, step, n, tl, out.data());
-            for (int c=0;c<=n;++c){
-                int64_t want = s.indexAtTime(c<n ? t0+step*c : tl);
+            const int cols = 1 + int(rng()%700);
+            double t0 = s.time(s.first()) - 1.0 + double(rng()%3000)/1000.0, step = double(rng()%2000+1)/1000.0/cols;
+            std::vector<int64_t> out(size_t(cols)+1);
+            double tl = t0 + step*cols + 1e-9;
+            s.indexAtColumns(t0, step, cols, tl, out.data());
+            for (int c=0;c<=cols;++c){
+                int64_t want = s.indexAtTime(c<cols ? t0+step*c : tl);
                 if (out[size_t(c)]!=want){ printf("cols round %d c=%d got %lld want %lld\n",round,c,(long long)out[size_t(c)],(long long)want); return 1; }
             }
         }
     }
     // timing quality: regular stream 400 Hz in jittery batches -> sample spacing stays ~2.5 ms
-    { SeriesCore s(1<<16,true); double t=0; int64_t n=0; std::mt19937 r(2); double sentT=0;
+    { SeriesCore s(1<<16,true); double t=0; std::mt19937 r(2); double sentT=0;
       for (int b=0;b<400;++b){ sentT+=0.0333; int cnt = 13; t = sentT + (int(r()%100)-50)/5000.0; // +-10ms jitter
-        std::vector<float> v(cnt,1.f); s.append(v.data(),cnt,t); n+=cnt; }
+        std::vector<float> v(cnt,1.f); s.append(v.data(),cnt,t); }
       double maxd=0,mind=1; for(int64_t i=s.first()+200;i<s.end();++i){ double d=s.time(i)-s.time(i-1); maxd=std::max(maxd,d); mind=std::min(mind,d);} 
       printf("spacing min %.5f max %.5f (true %.5f)\n",mind,maxd,0.0333/13); }
     // benchmark

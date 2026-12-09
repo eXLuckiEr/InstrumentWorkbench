@@ -46,3 +46,10 @@ foreach(_plugin IN LISTS IWP_PLUGINS)
     endif()
     add_subdirectory("plugins/${_plugin}")
 endforeach()
+
+# Unit tests of the Qt-free core headers: run with ctest, listed in the Qt Creator Tests pane.
+option(IWP_BUILD_TESTS "Build the unit tests (tools/*_test.cpp)" ON)
+if(IWP_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tools)
+endif()

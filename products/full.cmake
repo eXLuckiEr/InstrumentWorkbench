@@ -12,6 +12,7 @@ set(IWP_PLUGINS
     endpoint/xvc
     endpoint/ftdijtag
     endpoint/usbblaster
+    endpoint/gwu2xjtag
     device/console
     device/can
     device/mksservo
