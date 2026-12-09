@@ -1,0 +1,8 @@
+{
+    "id": "modbus",
+    "name": "Modbus register browser",
+    "kind": "device",
+    "group": "tools",
+    "version": "0.1.0",
+    "apiVersion": 6
+}

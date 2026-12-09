@@ -33,7 +33,16 @@ void StreamEndpoint::doOpen(const QVariantMap &config)
         m_framer->reset();
     } else {
         QString error;
-        m_framer = framerFromConfig(config, m_kind, &error);
+        QVariantMap cfg = config;
+        // {"type":"modbus"} chooses the framing from the transport: a serial port speaks RTU, everything else TCP.
+        // (RTU over TCP to a gateway is written out: "modbus-rtu".)
+        QVariantMap framing = cfg.value("framing").toMap();
+        if (framing.value("type").toString() == QLatin1String("modbus")) {
+            framing["type"] = m_transport->typeId() == QLatin1String("serial") ? QStringLiteral("modbus-rtu")
+                                                                                 : QStringLiteral("modbus-tcp");
+            cfg["framing"] = framing;
+        }
+        m_framer = framerFromConfig(cfg, m_kind, &error);
         if (!m_framer) {
             fail(error);
             return;

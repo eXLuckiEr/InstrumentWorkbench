@@ -108,6 +108,50 @@ QVariantMap FixedFrameFramer::stats() const
     return {{"frames", m_frames}, {"crcErrors", m_crcErrors}, {"droppedBytes", m_dropped}};
 }
 
+// ---------------- Modbus ----------------
+
+static modbus::Bytes toBytes(const QByteArray &a)
+{
+    return modbus::Bytes(reinterpret_cast<const uint8_t *>(a.constData()),
+                         reinterpret_cast<const uint8_t *>(a.constData()) + a.size());
+}
+
+static QByteArray toArray(const modbus::Bytes &b)
+{
+    return QByteArray(reinterpret_cast<const char *>(b.data()), qsizetype(b.size()));
+}
+
+QByteArray ModbusTcpFramer::encode(const QByteArray &payload) { return toArray(m_core.encode(toBytes(payload))); }
+
+QList<QByteArray> ModbusTcpFramer::feed(const QByteArray &incoming)
+{
+    QList<QByteArray> out;
+    for (const modbus::Bytes &m : m_core.feed(reinterpret_cast<const uint8_t *>(incoming.constData()), size_t(incoming.size())))
+        out.append(toArray(m));
+    return out;
+}
+
+QVariantMap ModbusTcpFramer::stats() const
+{
+    return {{"droppedBytes", quint64(m_core.dropped())}, {"lateReplies", quint64(m_core.stale())}};
+}
+
+QByteArray ModbusRtuFramer::encode(const QByteArray &payload) { return toArray(m_core.encode(toBytes(payload))); }
+
+QList<QByteArray> ModbusRtuFramer::feed(const QByteArray &incoming)
+{
+    QList<QByteArray> out;
+    for (const modbus::Bytes &m : m_core.feed(reinterpret_cast<const uint8_t *>(incoming.constData()), size_t(incoming.size())))
+        out.append(toArray(m));
+    return out;
+}
+
+QVariantMap ModbusRtuFramer::stats() const
+{
+    return {{"crcErrors", quint64(m_core.crcErrors())}, {"droppedBytes", quint64(m_core.dropped())},
+            {"otherFrames", quint64(m_core.stale())}};
+}
+
 // ---------------- factories ----------------
 
 static QByteArray terminatorFromName(const QString &name)
@@ -141,6 +185,11 @@ std::unique_ptr<IFramer> makeFramer(const QVariantMap &framing, QString *error)
             return bad(QStringLiteral("framing 'line': empty terminator"));
         return std::make_unique<LineFramer>(term);
     }
+
+    if (type == QLatin1String("modbus-tcp"))
+        return std::make_unique<ModbusTcpFramer>();
+    if (type == QLatin1String("modbus-rtu"))
+        return std::make_unique<ModbusRtuFramer>(framing.value("echo", false).toBool());
 
     if (type == QLatin1String("fixed")) {
         FixedFrameFramer::Config c;
