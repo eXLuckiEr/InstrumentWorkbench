@@ -1,14 +1,15 @@
 #pragma once
-// FTDI MPSSE (FT2232H, FT232H, FT4232H) as a JTAG cable, without Qt and without the FTDI library: this file
-// only makes the bytes for the chip and reads the answer. Moving the bytes (D2XX, libusb) is an IMpssePipe.
-// Tested by tools/jtagcore_test.cpp against a model of the chip that drives the virtual chain.
+// FTDI MPSSE (FT2232H, FT232H, FT4232H, and the older FT2232C/D) as a JTAG cable, without Qt and without the FTDI
+// library: this file only makes the bytes for the chip and reads the answer. Moving the bytes (D2XX, libusb) is an
+// IMpssePipe. Tested by tools/jtagcables_test.cpp against a model of the chip that drives the virtual chain.
 //
 // The pins: TCK = ADBUS0, TDI = ADBUS1, TDO = ADBUS2, TMS = ADBUS3 (what FTDI defines for MPSSE JTAG). The other
 // pins (output enables of the level shifters, reset lines...) are set to the values of the layout.
 //
 // Commands used (FTDI AN108):
 //   0x80/0x82 set the low/high byte of the pins     0x86 clock divisor      0x87 send the answer now
-//   0x8A/0x97/0x8D/0x85 no divide by 5, no adaptive clock, no 3 phase clock, no loopback
+//   0x8A/0x97/0x8D/0x85 no divide by 5, no adaptive clock, no 3 phase clock, no loopback (the first three exist only
+//   in the H chips, see MpsseChip)
 //   0x39 shift bytes (out on the falling edge, in on the rising edge, LSB first), 0x3B the same for 1..8 bits
 //   0x6B clock 1..7 bits out on TMS (TDI holds the level of bit 7) and read TDO
 #include <algorithm>
@@ -34,6 +35,54 @@ inline MpsseLayout standardLayout() { return MpsseLayout(); }
 // ACBUS5..6 are outputs that enable the buffers). Not verified here: see the "layout" fields of the connection.
 inline MpsseLayout digilentLayout() { return {0xE8, 0xEB, 0x00, 0x60}; }
 
+// Layouts of other known cables and boards: what their initial pin values and directions are (TCK, TDI, TDO, TMS
+// stay on ADBUS0..3 for all of them; the rest only drives buffers, LEDs and resets). The values are the ones in the
+// cable table of openFPGALoader (Apache-2.0). Channel B of a FT2232 is a separate device of D2XX: choose it in the list.
+struct NamedLayout {
+    const char *id;     // the value of "layout" in the settings
+    const char *name;   // for the user
+    MpsseLayout layout;
+};
+inline const std::vector<NamedLayout> &knownLayouts()
+{
+    static const std::vector<NamedLayout> list = {
+        {"bus_blaster", "Dangerous Prototypes Bus Blaster (channel A)", {0x08, 0x1B, 0x08, 0x0B}},
+        {"bus_blaster_b", "Bus Blaster (channel B)", {0x08, 0x0B, 0x08, 0x0B}},
+        {"olimex", "Olimex ARM-USB-OCD-H / TINY-H", {0x08, 0x1B, 0x09, 0x0B}},
+        {"papilio", "Papilio", {0x08, 0x0B, 0x09, 0x0B}},
+        {"tigard", "Tigard (channel B)", {0x08, 0x3B, 0x00, 0x00}},
+        {"numato", "Numato (channel B)", {0x08, 0x4B, 0x00, 0x00}},
+        {"ecpix5", "ECPIX-5 debug", {0xF8, 0xFB, 0xFF, 0xFF}},
+        {"steppenprobe", "Steppenprobe", {0x58, 0xFB, 0x00, 0x99}},
+        {"gatemate_evb", "Cologne Chip GateMate EVB", {0x10, 0x1B, 0x00, 0x01}},
+        {"gatemate_pgm", "Cologne Chip GateMate programmer", {0x10, 0x9B, 0x14, 0x17}},
+    };
+    return list;
+}
+// The layout with this id, or false (the standard and Digilent layouts are not in the list).
+inline bool findLayout(const std::string &id, MpsseLayout &out)
+{
+    for (const NamedLayout &n : knownLayouts())
+        if (id == n.id) {
+            out = n.layout;
+            return true;
+        }
+    return false;
+}
+
+// What the chip is. The FT2232C/D has the MPSSE of the first generation (and so do the microcontrollers that play an
+// FT2232C, like the USB-JTAG of Tang boards): its clock is 12 MHz, not 60 MHz, the commands 0x8A, 0x97 and 0x8D do not
+// exist there (the chip answers such a byte with 0xFA and the byte, which would then stand in front of the real
+// answers), and its buffers are small (what comes back must fit into them before the host reads: 256 bytes is
+// well below the 384 of the data sheet). The H chips take everything and keep 4 KB.
+struct MpsseChip {
+    double baseHz = 60.0e6;
+    bool hSeries = true;
+    size_t maxAnswer = 4096;
+};
+inline MpsseChip hSeriesChip() { return MpsseChip(); }
+inline MpsseChip cSeriesChip() { return {12.0e6, false, 256}; }
+
 class IMpssePipe
 {
 public:
@@ -48,25 +97,29 @@ struct MpsseRead {
     bool bytes = false;  // byte mode: bits/8 bytes; otherwise one byte with the bits in its upper part
 };
 
-inline int mpsseDivisor(double hz)
+inline int mpsseDivisor(double hz, double baseHz = 60.0e6)
 {
-    const double d = std::round(60.0e6 / (2.0 * std::max(hz, 1.0))) - 1.0;
+    const double d = std::round(baseHz / (2.0 * std::max(hz, 1.0))) - 1.0;
     return int(std::min(65535.0, std::max(0.0, d)));
 }
-inline double mpsseFrequency(int divisor) { return 60.0e6 / (2.0 * (double(divisor) + 1.0)); }
+inline double mpsseFrequency(int divisor, double baseHz = 60.0e6) { return baseHz / (2.0 * (double(divisor) + 1.0)); }
 
 namespace mpsse {
 
 constexpr size_t kChunkClocks = 4096;   // answers stay far below the 4 KB receive buffer of the chip
 
 // The setup after the chip was put in MPSSE mode (and the 0xAA synchronisation worked).
-inline std::vector<uint8_t> initCommands(const MpsseLayout &l, double hz)
+inline std::vector<uint8_t> initCommands(const MpsseLayout &l, double hz, const MpsseChip &chip = MpsseChip())
 {
-    const int div = mpsseDivisor(hz);
-    return {0x8A, 0x97, 0x8D, 0x85,
-            0x86, uint8_t(div & 0xFF), uint8_t(div >> 8),
-            0x80, l.lowValue, l.lowDir,
-            0x82, l.highValue, l.highDir};
+    const int div = mpsseDivisor(hz, chip.baseHz);
+    std::vector<uint8_t> out;
+    if (chip.hSeries)
+        out = {0x8A, 0x97, 0x8D};   // only the H chips know them; the others would answer 0xFA and the byte
+    out.insert(out.end(), {0x85,
+                           0x86, uint8_t(div & 0xFF), uint8_t(div >> 8),
+                           0x80, l.lowValue, l.lowDir,
+                           0x82, l.highValue, l.highDir});
+    return out;
 }
 
 // The commands for the clocks [first, first + count). `reads` tells how to cut the answer into bits.
@@ -160,7 +213,8 @@ inline void decode(const std::vector<MpsseRead> &reads, const uint8_t *data, Bit
 class MpsseAdapter : public IAdapter
 {
 public:
-    MpsseAdapter(IMpssePipe &pipe, const MpsseLayout &layout) : m_pipe(pipe), m_layout(layout) {}
+    MpsseAdapter(IMpssePipe &pipe, const MpsseLayout &layout, const MpsseChip &chip = MpsseChip())
+        : m_pipe(pipe), m_layout(layout), m_chip(chip) {}
 
     // Synchronises with the chip and sets the clock and the pins. `actualHz` is what the divisor gives.
     bool init(double hz, double *actualHz, std::string &err)
@@ -170,12 +224,12 @@ public:
         if (!m_pipe.write(&probe, 1, err) || !m_pipe.read(answer, 2, err))
             return false;
         if (answer[0] != 0xFA || answer[1] != 0xAA) {
-            err = "the chip does not answer in MPSSE mode (is it an FT2232H/FT232H/FT4232H?)";
+            err = "the chip does not answer in MPSSE mode (is it an FTDI chip with MPSSE: FT2232H/C/D, FT232H, FT4232H?)";
             return false;
         }
-        const std::vector<uint8_t> cmds = mpsse::initCommands(m_layout, hz);
+        const std::vector<uint8_t> cmds = mpsse::initCommands(m_layout, hz, m_chip);
         if (actualHz)
-            *actualHz = mpsseFrequency(mpsseDivisor(hz));
+            *actualHz = mpsseFrequency(mpsseDivisor(hz, m_chip.baseHz), m_chip.baseHz);
         return m_pipe.write(cmds.data(), cmds.size(), err);
     }
 
@@ -184,11 +238,18 @@ public:
         tdo.clear();
         tdo.reserve(tms.size());
         std::string err;
-        for (size_t first = 0; first < tms.size(); first += mpsse::kChunkClocks) {
-            const size_t count = std::min(mpsse::kChunkClocks, tms.size() - first);
+        for (size_t first = 0; first < tms.size();) {
+            size_t count = std::min(mpsse::kChunkClocks, tms.size() - first);
             std::vector<uint8_t> out;
             std::vector<MpsseRead> reads;
-            mpsse::encode(tms, tdi, first, count, m_layout, out, reads);
+            for (;;) {   // a chip with a small buffer gets fewer clocks at a time: the answer has to fit into it
+                out.clear();
+                reads.clear();
+                mpsse::encode(tms, tdi, first, count, m_layout, out, reads);
+                if (count == 1 || mpsse::answerSize(reads) <= m_chip.maxAnswer)
+                    break;
+                count = std::max<size_t>(1, count / 2);
+            }
             std::vector<uint8_t> answer(mpsse::answerSize(reads));
             if (!m_pipe.write(out.data(), out.size(), err)
                 || (!answer.empty() && !m_pipe.read(answer.data(), answer.size(), err))) {
@@ -197,6 +258,7 @@ public:
                 return false;
             }
             mpsse::decode(reads, answer.data(), tdo);
+            first += count;
         }
         return true;
     }
@@ -204,6 +266,7 @@ public:
 private:
     IMpssePipe &m_pipe;
     MpsseLayout m_layout;
+    MpsseChip m_chip;
 };
 
 } // namespace jtag

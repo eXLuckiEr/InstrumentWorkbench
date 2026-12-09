@@ -65,6 +65,8 @@ void FtdiJtagEndpoint::doOpen(const QVariantMap &config)
     } else if (mode == QLatin1String("digilent")
                || (mode == QLatin1String("auto") && chosen->description.contains(QStringLiteral("Digilent"), Qt::CaseInsensitive))) {
         layout = jtag::digilentLayout();
+    } else if (!jtag::findLayout(mode.toStdString(), layout)) {
+        layout = jtag::standardLayout();   // "standard" or an unknown name
     }
     const int khz = qBound(1, config.value("tckKhz", 6000).toInt(), 30000);
 
@@ -78,7 +80,8 @@ void FtdiJtagEndpoint::doOpen(const QVariantMap &config)
         fail(error);
         return;
     }
-    m_adapter = std::make_unique<jtag::MpsseAdapter>(static_cast<jtag::IMpssePipe &>(*this), layout);
+    m_adapter = std::make_unique<jtag::MpsseAdapter>(static_cast<jtag::IMpssePipe &>(*this), layout,
+                                                    (chosen->type == 3 || chosen->type == 4) ? jtag::cSeriesChip() : jtag::hSeriesChip());
     std::string err;
     double hz = 0;
     if (!m_adapter->init(khz * 1000.0, &hz, err)) {

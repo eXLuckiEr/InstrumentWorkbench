@@ -56,9 +56,9 @@ int main(){
         }
     }
     // timing quality: regular stream 400 Hz in jittery batches -> sample spacing stays ~2.5 ms
-    { SeriesCore s(1<<16,true); double t=0; int64_t n=0; std::mt19937 r(2); double sentT=0;
+    { SeriesCore s(1<<16,true); double t=0; std::mt19937 r(2); double sentT=0;
       for (int b=0;b<400;++b){ sentT+=0.0333; int cnt = 13; t = sentT + (int(r()%100)-50)/5000.0; // +-10ms jitter
-        std::vector<float> v(cnt,1.f); s.append(v.data(),cnt,t); n+=cnt; }
+        std::vector<float> v(cnt,1.f); s.append(v.data(),cnt,t); }
       double maxd=0,mind=1; for(int64_t i=s.first()+200;i<s.end();++i){ double d=s.time(i)-s.time(i-1); maxd=std::max(maxd,d); mind=std::min(mind,d);} 
       printf("spacing min %.5f max %.5f (true %.5f)\n",mind,maxd,0.0333/13); }
     // benchmark

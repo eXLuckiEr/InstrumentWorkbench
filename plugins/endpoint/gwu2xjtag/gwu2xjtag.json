@@ -1,0 +1,7 @@
+{
+    "id": "gwu2xjtag",
+    "name": "JTAG cable: Gowin GWU2X",
+    "kind": "endpoint",
+    "version": "0.1.0",
+    "apiVersion": 6
+}

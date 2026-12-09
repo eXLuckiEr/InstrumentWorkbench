@@ -36,6 +36,33 @@
 
 Частота TCK не настраивается: она определяется скоростью USB. На железе не проверялось.
 
+### Gowin USB Cable (GWU2X)
+
+Плагин `endpoint/gwu2xjtag`, тип подключения «JTAG cable (Gowin USB Cable GWU2X…)». USB-ID `33AA:0120`,
+доступ через libusb (как у USB-Blaster), драйвер ОС не нужен:
+
+- macOS: `brew install libusb`, больше ничего.
+- Linux: правило udev для `33aa:0120` (`MODE="0666"`).
+- Windows: Zadig → WinUSB для кабеля (заменяет драйвер Gowin Programmer).
+
+Настройки: кабель (по месту на шине) и частота TCK (по умолчанию 6 МГц; 60 МГц / целое, 120 кГц…30 МГц).
+Первая проверка на железе: прочитать IDCODE цепочки. Протокол реализован независимо по описанию в
+[openFPGALoader](https://github.com/trabucayre/openFPGALoader) (Apache-2.0, `gwu2x_jtag.cpp`); код — `plugins/device/jtag/gwu2x.h`.
+Статус: проверено на программной модели (`tools/jtagcables_test.cpp`), на железе ещё не проверялось.
+
+### Раскладки выводов FTDI
+
+В настройках `ftdijtag` поле «Pins» содержит готовые раскладки: Bus Blaster (A/B), Olimex ARM-USB-OCD-H / TINY-H,
+Papilio, Tigard, Numato, ECPIX-5, Steppenprobe, GateMate (EVB и programmer), а также Digilent и «standard».
+Значения взяты из таблицы кабелей openFPGALoader (Apache-2.0). Канал B микросхемы FT2232 выбирается в списке кабелей
+(D2XX показывает каналы как отдельные устройства). Нужной платы нет — «own values» (lowValue, lowDir, highValue, highDir в JSON).
+Не проверялось на железе.
+
+### FTDI FT2232C/D
+
+Для чипов типа FT2232C/D (D2XX type 3/4) плагин `ftdijtag` использует базовую частоту 12 МГц (максимум TCK 6 МГц),
+не посылает команды, которых в этих чипах нет (0x8A/0x97/0x8D), и ограничивает размер ответа буфером чипа.
+
 ## BSDL
 
 Папка задаётся в «Настройки» (по умолчанию `<AppData>/bsdl`). Файлы BSDL в репозитории не хранятся: берите их у производителя (список в `tools/bsdl/README.md`).

@@ -8,6 +8,7 @@
 #include <QSpinBox>
 
 #include "d2xx.h"
+#include "mpsse.h"
 
 // All the settings are in one line: cable, TCK frequency, pins.
 FtdiJtagConfigEditor::FtdiJtagConfigEditor(QWidget *parent) : iwp::FormConfigEditor(parent)
@@ -60,10 +61,13 @@ FtdiJtagConfigEditor::FtdiJtagConfigEditor(QWidget *parent) : iwp::FormConfigEdi
     pins->addItem(tr("automatic"), QStringLiteral("auto"));
     pins->addItem(tr("standard FTDI"), QStringLiteral("standard"));
     pins->addItem(tr("Digilent HS2 / HS3"), QStringLiteral("digilent"));
+    for (const jtag::NamedLayout &n : jtag::knownLayouts())
+        pins->addItem(QString::fromUtf8(n.name), QString::fromLatin1(n.id));
     pins->addItem(tr("own values"), QStringLiteral("custom"));
     pins->setToolTip(tr("automatic: Digilent cables use the Digilent layout, the others the standard one.\n"
                         "standard FTDI: TCK, TDI, TDO, TMS = ADBUS0..3.\n"
                         "Digilent HS2 / HS3: the buffers are enabled.\n"
+                        "the named boards and cables: their initial pin values (channel B of a FT2232 is chosen in the cable list).\n"
                         "own values: lowValue, lowDir, highValue, highDir from the JSON of the connection."));
 
     row->addWidget(new QLabel(tr("Cable")));
