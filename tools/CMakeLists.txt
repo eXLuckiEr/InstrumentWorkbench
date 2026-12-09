@@ -29,5 +29,7 @@ iwp_add_core_test(cancore_test      INCLUDES "${_root}/sdk/include" "${_root}/pl
 iwp_add_core_test(mkscore_test      INCLUDES "${_root}/sdk/include" "${_root}/plugins/device/mksservo")
 iwp_add_core_test(rp2040parse_test  INCLUDES "${_root}/plugins/device/rp2040")
 iwp_add_core_test(jtagcables_test   INCLUDES "${_root}/plugins/device/jtag")
-iwp_add_core_test(hwmoncore_test    INCLUDES "${_root}/plugins/device/hwmon")
+if(NOT WIN32)   # runs the sensor scripts in real POSIX shells (sh, bash) against fake sysfs files in /tmp
+    iwp_add_core_test(hwmoncore_test INCLUDES "${_root}/plugins/device/hwmon")
+endif()
 iwp_add_core_test(ut61core_test     INCLUDES "${_root}/plugins/device/ut61eplus")
