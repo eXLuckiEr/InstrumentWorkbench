@@ -44,13 +44,13 @@ int main(){
         }
         // indexAtColumns == per-column indexAtTime (also for ranges that start before/after the data)
         for (int k=0;k<20;++k){
-            const int n = 1 + int(rng()%700);
-            double t0 = s.time(s.first()) - 1.0 + double(rng()%3000)/1000.0, step = double(rng()%2000+1)/1000.0/n;
-            std::vector<int64_t> out(size_t(n)+1);
-            double tl = t0 + step*n + 1e-9;
-            s.indexAtColumns(t0, step, n, tl, out.data());
-            for (int c=0;c<=n;++c){
-                int64_t want = s.indexAtTime(c<n ? t0+step*c : tl);
+            const int cols = 1 + int(rng()%700);
+            double t0 = s.time(s.first()) - 1.0 + double(rng()%3000)/1000.0, step = double(rng()%2000+1)/1000.0/cols;
+            std::vector<int64_t> out(size_t(cols)+1);
+            double tl = t0 + step*cols + 1e-9;
+            s.indexAtColumns(t0, step, cols, tl, out.data());
+            for (int c=0;c<=cols;++c){
+                int64_t want = s.indexAtTime(c<cols ? t0+step*c : tl);
                 if (out[size_t(c)]!=want){ printf("cols round %d c=%d got %lld want %lld\n",round,c,(long long)out[size_t(c)],(long long)want); return 1; }
             }
         }
