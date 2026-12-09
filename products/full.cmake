@@ -25,4 +25,5 @@ set(IWP_PLUGINS
     device/nge103b
     device/ut61eplus
     device/jtag
+    device/modbus
 )

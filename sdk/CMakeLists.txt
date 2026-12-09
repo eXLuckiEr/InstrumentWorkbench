@@ -17,6 +17,7 @@ add_library(iwp_sdk SHARED
     include/iwp/plotview.h
     include/iwp/ifactories.h
     include/iwp/cancore.h
+    include/iwp/modbuscore.h
     include/iwp/canendpoint.h
     include/iwp/jtagendpoint.h
     src/itransport.cpp

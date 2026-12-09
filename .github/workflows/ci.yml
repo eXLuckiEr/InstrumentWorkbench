@@ -32,6 +32,14 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Iplugins/device/console tools/historycore_test.cpp -o /tmp/historycore_test
           /tmp/historycore_test
+      - name: modbuscore_test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Isdk/include tools/modbuscore_test.cpp -o /tmp/modbuscore_test
+          /tmp/modbuscore_test
+      - name: modbusmap_test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Isdk/include -Iplugins/device/modbus tools/modbusmap_test.cpp -o /tmp/modbusmap_test
+          /tmp/modbusmap_test
       - name: cancore_test
         run: |
           g++ -std=c++17 -Wall -Wextra -Isdk/include -Iplugins/endpoint/canslcan tools/cancore_test.cpp -o /tmp/cancore_test

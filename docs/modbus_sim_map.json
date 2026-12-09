@@ -1,0 +1,20 @@
+{
+    "unit": 1,
+    "periodMs": 200,
+    "maxGap": 4,
+    "maxRegisters": 125,
+    "traditionalAddresses": false,
+    "lowWordFirst": false,
+    "byteSwap": false,
+    "registers": [
+        {"name": "setpoint", "area": "holding", "address": 0, "format": "u16", "unit": "rpm", "writable": true, "min": 0, "max": 3000},
+        {"name": "temperature_setpoint", "area": "holding", "address": 1, "format": "f32", "unit": "C", "writable": true, "min": 0, "max": 100},
+        {"name": "counter", "area": "holding", "address": 10, "format": "u16", "scale": 0.1, "unit": "s"},
+        {"name": "temperature", "area": "holding", "address": 11, "format": "f32", "unit": "C"},
+        {"name": "wave", "area": "input", "address": 0, "format": "u16"},
+        {"name": "wave_f32", "area": "input", "address": 1, "format": "f32"},
+        {"name": "switch0", "area": "coil", "address": 0, "writable": true},
+        {"name": "switch1", "area": "coil", "address": 1, "writable": true},
+        {"name": "inverse0", "area": "discrete", "address": 0}
+    ]
+}
