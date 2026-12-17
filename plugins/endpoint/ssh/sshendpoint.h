@@ -54,6 +54,7 @@ private:
     struct PromptInfo {
         QString key;
         QString label;
+        QString who;            // "user@host" of a password prompt (not always the target: it can be the jump host)
         bool remember = true;
     };
 

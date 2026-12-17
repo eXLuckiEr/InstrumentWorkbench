@@ -354,8 +354,16 @@ SshEndpoint::PromptInfo SshEndpoint::classify(const QString &prompt) const
         info.label = tr("PIN");
         info.remember = false;                        // would defeat the second factor
     } else if (p.contains(QLatin1String("password"))) {
-        info.key = m_credBase + QStringLiteral("|password");
-        info.label = tr("Password");
+        // OpenSSH names who asks: "user@host's password:". With a jump host (-J) the jump host asks too, and its
+        // password must not be taken from (or saved under) the one of the target.
+        static const QRegularExpression whose(QStringLiteral("^\\s*(\\S+)'s password"));
+        const auto m = whose.match(prompt);
+        const QString who = m.hasMatch() ? m.captured(1) : QString();
+        const bool target = who.isEmpty() || who == m_target || who == m_target.section(QLatin1Char('@'), -1);
+        info.key = target ? m_credBase + QStringLiteral("|password") : m_credBase + QStringLiteral("|password|") + who;
+        info.label = target ? tr("Password") : tr("Password for %1").arg(who);
+        if (!target)
+            info.who = who;
     } else {                                          // verification code, OTP...
         info.key = m_credBase + QStringLiteral("|other");
         info.label = tr("Response");
@@ -414,7 +422,7 @@ void SshEndpoint::handleAskpass(QLocalSocket *socket, const QJsonObject &request
     const PromptInfo info = classify(prompt);
     iwp::CredentialRequest req;
     req.key = info.key;
-    req.title = tr("SSH: %1").arg(m_target);
+    req.title = tr("SSH: %1").arg(info.who.isEmpty() ? m_target : info.who);
     req.message = prompt;
     req.username = m_user;
     req.askUsername = false;
