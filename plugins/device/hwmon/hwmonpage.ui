@@ -109,7 +109,6 @@
           <layout class="QVBoxLayout" name="sensorsLayout">
            <item>
             <widget class="QPlainTextEdit" name="sensorsEdit">
-             <property name="font"><font><family>monospace</family></font></property>
              <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
             </widget>
            </item>
@@ -122,7 +121,6 @@
           <layout class="QVBoxLayout" name="infoCmdLayout">
            <item>
             <widget class="QPlainTextEdit" name="infoEdit">
-             <property name="font"><font><family>monospace</family></font></property>
              <property name="lineWrapMode"><enum>QPlainTextEdit::NoWrap</enum></property>
             </widget>
            </item>

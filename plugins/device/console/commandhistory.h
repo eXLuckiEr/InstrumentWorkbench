@@ -27,6 +27,8 @@ public:
 
     int pref(const QString &name, int fallback) const;
     void setPref(const QString &name, int value);
+    QString textPref(const QString &name) const;                 // "texts" of the same file
+    void setTextPref(const QString &name, const QString &value);
 
 private:
     void load();
@@ -36,4 +38,5 @@ private:
     QString m_last;
     cmdhist::HistoryCore m_core;
     QHash<QString, int> m_prefs;
+    QHash<QString, QString> m_texts;
 };

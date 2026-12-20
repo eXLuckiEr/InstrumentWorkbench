@@ -25,6 +25,7 @@ set(_root "${CMAKE_SOURCE_DIR}")
 
 iwp_add_core_test(plotcore_test     INCLUDES "${_root}/sdk/src" OPTIONS -O2)
 iwp_add_core_test(historycore_test  INCLUDES "${_root}/plugins/device/console")
+iwp_add_core_test(seqmatch_test     INCLUDES "${_root}/plugins/device/console")
 iwp_add_core_test(cancore_test      INCLUDES "${_root}/sdk/include" "${_root}/plugins/endpoint/canslcan")
 iwp_add_core_test(modbuscore_test   INCLUDES "${_root}/sdk/include")
 iwp_add_core_test(modbusmap_test    INCLUDES "${_root}/sdk/include" "${_root}/plugins/device/modbus")

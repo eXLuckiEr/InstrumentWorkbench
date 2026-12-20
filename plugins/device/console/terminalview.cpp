@@ -165,6 +165,17 @@ TerminalView::TerminalView(QWidget *parent) : QWidget(parent)
         m_bridge->setNewlineMode(TerminalBridge::Newline(m_newline->currentData().toInt()));
         activate();
     });
+
+    // Dark from the first frame: no white flash while the page is still loading.
+    QPalette pal = palette();
+    pal.setColor(QPalette::Window, QColor(0x1e, 0x1e, 0x1e));
+    m_viewHost->setPalette(pal);
+    m_viewHost->setAutoFillBackground(true);
+
+    // Start WebEngine now, while this widget is hidden: the Chromium process, its native surface and the
+    // 0.5 MB page are then ready by the time the user opens the tab. Creating them on first show made the whole
+    // window flicker.
+    ensureView();
 }
 
 TerminalView::~TerminalView()
@@ -186,6 +197,7 @@ void TerminalView::ensureView()
         return;
     m_profile = new QWebEngineProfile(this);   // no name: off-the-record, nothing is written to disk
     m_view = new QWebEngineView;
+    m_view->setPalette(m_viewHost->palette());
     auto *page = new LockedPage(m_profile, m_view);
     page->setBackgroundColor(QColor(0x1e, 0x1e, 0x1e));
     page->settings()->setAttribute(QWebEngineSettings::LocalContentCanAccessRemoteUrls, false);

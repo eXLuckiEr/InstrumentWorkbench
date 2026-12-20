@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -125,7 +126,7 @@ void MksPage::buildUi()
     m_log->setMaximumBlockCount(2000);
     m_log->setMinimumHeight(50);
     m_log->setMaximumHeight(110);
-    m_log->setFont(QFont(QStringLiteral("monospace")));
+    m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     connect(clear, &QPushButton::clicked, m_log, &QPlainTextEdit::clear);
     root->addWidget(m_log);
 }

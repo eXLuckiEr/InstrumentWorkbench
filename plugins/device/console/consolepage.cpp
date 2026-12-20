@@ -1,6 +1,7 @@
 #include "consolepage.h"
 
 #include <QAbstractItemView>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFile>
 #include <QFileDialog>
@@ -13,7 +14,11 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QScrollBar>
 #include <QTabWidget>
+#include <QTextBlockFormat>
+#include <QTextCharFormat>
+#include <QTextCursor>
 #include <QTime>
 #include <QTimer>
 #include <QToolButton>
@@ -22,6 +27,7 @@
 #include "iwp/devicemodel.h"
 #include "commandedit.h"
 #include "hexview.h"
+#include "logcolors.h"
 #ifdef IWP_CONSOLE_TERMINAL
 #include "terminalview.h"
 #endif
@@ -56,7 +62,9 @@ ConsolePage::ConsolePage(iwp::DeviceModel *model, QWidget *parent)
     connect(m_terminal, &TerminalView::input, this,
             [this](const QByteArray &d) { transmit(d, Origin::Terminal); });
 #endif
-    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int) {
+    connect(m_tabs, &QTabWidget::currentChanged, this, [this](int i) {
+        m_history.setPref(QStringLiteral("view"), i);
+        m_history.save();
 #ifdef IWP_CONSOLE_TERMINAL
         if (m_tabs->currentWidget() == m_terminal) {
             m_terminal->activate();
@@ -69,12 +77,40 @@ ConsolePage::ConsolePage(iwp::DeviceModel *model, QWidget *parent)
 
     m_hex = new HexView;
     m_tabs->addTab(m_hex, tr("Hex"));
+    m_hex->setBytesPerRow(m_history.pref(QStringLiteral("hexWidth"), 16));
+    m_hex->setShowAscii(m_history.pref(QStringLiteral("hexAscii"), 1) != 0);
+    m_hex->setShowTime(m_history.pref(QStringLiteral("hexTime"), 1) != 0);
+    m_hex->setShowDir(m_history.pref(QStringLiteral("hexDir"), 1) != 0);
+    m_hex->setColourDirections(m_history.pref(QStringLiteral("hexColour"), 1) != 0);
+    m_hex->setMarkSpecial(m_history.pref(QStringLiteral("hexSpecial"), 1) != 0);
+    m_hex->setMarks(m_history.textPref(QStringLiteral("hexMarks")));
+    m_hex->setFindEnabled(m_history.pref(QStringLiteral("hexFind"), 0) != 0);
+    connect(m_hex, &HexView::layoutChanged, this, [this] {
+        m_history.setTextPref(QStringLiteral("hexMarks"), m_hex->marks());
+        m_history.setPref(QStringLiteral("hexFind"), m_hex->findEnabled() ? 1 : 0);
+        m_history.setPref(QStringLiteral("hexWidth"), m_hex->bytesPerRow());
+        m_history.setPref(QStringLiteral("hexAscii"), m_hex->showAscii() ? 1 : 0);
+        m_history.setPref(QStringLiteral("hexTime"), m_hex->showTime() ? 1 : 0);
+        m_history.setPref(QStringLiteral("hexDir"), m_hex->showDir() ? 1 : 0);
+        m_history.setPref(QStringLiteral("hexColour"), m_hex->colourDirections() ? 1 : 0);
+        m_history.setPref(QStringLiteral("hexSpecial"), m_hex->markSpecial() ? 1 : 0);
+        m_history.save();
+    });
     connect(m_hex, &HexView::sendRequested, this,
             [this](const QByteArray &d) { transmit(d, Origin::HexInput); });
 
     auto *root = new QVBoxLayout(this);
     root->addWidget(m_status);
     root->addWidget(m_tabs, 1);
+
+    // Which view opens first: the one used last time; the terminal if it was never chosen (a real console
+    // is what most connections are; SCPI users switch to Line once and it is remembered).
+    int firstView = 0;
+#ifdef IWP_CONSOLE_TERMINAL
+    firstView = m_tabs->indexOf(m_terminal);
+#endif
+    const QSignalBlocker noSave(m_tabs);   // restoring the choice is not a choice
+    m_tabs->setCurrentIndex(qBound(0, m_history.pref(QStringLiteral("view"), firstView), m_tabs->count() - 1));
 
     connect(m_model, &iwp::DeviceModel::eventPosted, this,
             [this](const QString &channel, const QVariant &payload) {
@@ -154,9 +190,30 @@ QWidget *ConsolePage::createLineTab()
     m_sendBtn = new QPushButton(tr("Send"));
     m_sendBtn->setDefault(false);
 
+    m_showTime = new QCheckBox(tr("Time"));
+    m_showTime->setToolTip(tr("Time stamp in front of every line of the log"));
+    m_showTime->setChecked(m_history.pref(QStringLiteral("logTime"), 1) != 0);
+    m_showDir = new QCheckBox(tr("RX/TX"));
+    m_showDir->setToolTip(tr("Direction marker in front of every line of the log"));
+    m_showDir->setChecked(m_history.pref(QStringLiteral("logDir"), 1) != 0);
+    m_colour = new QCheckBox(tr("Colours"));
+    m_colour->setToolTip(tr("Tint the lines of received and sent data differently"));
+    m_colour->setChecked(m_history.pref(QStringLiteral("logColour"), 1) != 0);
+    m_special = new QCheckBox(tr("Ctrl chars"));
+    m_special->setToolTip(tr("Show CR, LF, Tab, ESC and Ctrl+C as marks in colour"));
+    m_special->setChecked(m_history.pref(QStringLiteral("logSpecial"), 1) != 0);
+    m_colour->setFocusPolicy(Qt::NoFocus);
+    m_special->setFocusPolicy(Qt::NoFocus);
+    m_showTime->setFocusPolicy(Qt::NoFocus);
+    m_showDir->setFocusPolicy(Qt::NoFocus);
+
     auto *row = new QHBoxLayout;
     row->addWidget(m_ending);
     row->addWidget(m_delay);
+    row->addWidget(m_showTime);
+    row->addWidget(m_showDir);
+    row->addWidget(m_colour);
+    row->addWidget(m_special);
     row->addStretch(1);
     row->addWidget(loadBtn);
     row->addWidget(clearBtn);
@@ -206,7 +263,15 @@ QWidget *ConsolePage::createLineTab()
     connect(m_remove, &QToolButton::clicked, this, &ConsolePage::removeCurrent);
     connect(clearHistoryBtn, &QPushButton::clicked, this, &ConsolePage::clearHistory);
     connect(loadBtn, &QPushButton::clicked, this, &ConsolePage::loadFile);
-    connect(clearBtn, &QPushButton::clicked, m_log, &QPlainTextEdit::clear);
+    connect(clearBtn, &QPushButton::clicked, this, [this] {
+        m_entries.clear();
+        m_log->clear();
+    });
+    for (QCheckBox *cb : {m_showTime, m_showDir, m_colour, m_special})
+        connect(cb, &QCheckBox::toggled, this, [this] {
+            rerenderLog();
+            savePrefs();
+        });
     connect(m_ending, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { savePrefs(); });
     connect(m_delay, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -245,6 +310,10 @@ void ConsolePage::savePrefs()
 {
     m_history.setPref(QStringLiteral("ending"), m_ending->currentIndex());
     m_history.setPref(QStringLiteral("delay"), m_delay->currentData().toInt());
+    m_history.setPref(QStringLiteral("logTime"), m_showTime->isChecked() ? 1 : 0);
+    m_history.setPref(QStringLiteral("logDir"), m_showDir->isChecked() ? 1 : 0);
+    m_history.setPref(QStringLiteral("logColour"), m_colour->isChecked() ? 1 : 0);
+    m_history.setPref(QStringLiteral("logSpecial"), m_special->isChecked() ? 1 : 0);
     m_history.save();
 }
 
@@ -459,11 +528,83 @@ void ConsolePage::received(const QByteArray &data)
 #endif
 }
 
+// One entry as a new line of the log: tinted for RX/TX, with the control characters marked.
+void ConsolePage::writeEntry(QTextCursor &c, const LogEntry &e) const
+{
+    QTextBlockFormat bf;
+    if (m_colour->isChecked())
+        bf.setBackground(logcolors::background(palette(), e.dir == QLatin1String("TX")));
+    if (m_log->document()->isEmpty())
+        c.setBlockFormat(bf);
+    else
+        c.insertBlock(bf, QTextCharFormat());
+
+    QStringList head;
+    if (m_showTime->isChecked())
+        head << QLatin1Char('[') + e.time + QLatin1Char(']');
+    if (m_showDir->isChecked())
+        head << e.dir;
+    if (!head.isEmpty())
+        c.insertText(head.join(QLatin1Char(' ')) + QLatin1Char(' '), QTextCharFormat());
+
+    QTextCharFormat mark;
+    mark.setForeground(logcolors::special(palette()));
+    mark.setFontWeight(QFont::Bold);
+    const bool marks = m_special->isChecked();
+    QString run;
+    auto flush = [&] {
+        if (!run.isEmpty())
+            c.insertText(run, QTextCharFormat());   // not the format of the mark before it
+        run.clear();
+    };
+    for (const QChar ch : e.text) {
+        const ushort u = ch.unicode();
+        QString token;
+        switch (u) {
+        case '\r': token = QStringLiteral("\\r"); break;
+        case '\n': token = QStringLiteral("\\n"); break;
+        case '\t': if (marks) token = QStringLiteral("\\t"); break;
+        case 0x1B:  if (marks) token = QStringLiteral("\\e"); break;   // ESC
+        case 0x03:  if (marks) token = QStringLiteral("^C"); break;
+        default: break;
+        }
+        if (token.isEmpty()) {
+            run += ch;
+        } else if (marks) {
+            flush();
+            c.insertText(token, mark);
+        } else {
+            run += token;     // CR and LF are shown as text even without marks
+        }
+    }
+    flush();
+}
+
+void ConsolePage::rerenderLog()
+{
+    QScrollBar *sb = m_log->verticalScrollBar();
+    const bool atBottom = sb->value() >= sb->maximum() - 2;
+    const int keep = sb->value();
+    m_log->clear();
+    QTextCursor c(m_log->document());
+    c.beginEditBlock();
+    for (const LogEntry &e : std::as_const(m_entries))
+        writeEntry(c, e);
+    c.endEditBlock();
+    sb->setValue(atBottom ? sb->maximum() : qMin(keep, sb->maximum()));
+}
+
 void ConsolePage::append(const QString &prefix, const QByteArray &data)
 {
-    QString text = QString::fromUtf8(data);
-    text.replace(QLatin1Char('\r'), QStringLiteral("\\r"));
-    text.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
-    m_log->appendPlainText(QStringLiteral("[%1] %2 %3")
-        .arg(QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), prefix, text));
+    QScrollBar *sb = m_log->verticalScrollBar();
+    const bool atBottom = sb->value() >= sb->maximum() - 2;
+    m_entries.append({QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), prefix,
+                      QString::fromUtf8(data)});
+    if (m_entries.size() > m_log->maximumBlockCount())
+        m_entries.removeFirst();
+    QTextCursor c(m_log->document());
+    c.movePosition(QTextCursor::End);
+    writeEntry(c, m_entries.last());
+    if (atBottom)
+        sb->setValue(sb->maximum());
 }
