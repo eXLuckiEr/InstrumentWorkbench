@@ -1,15 +1,18 @@
 #pragma once
 #include <QStringList>
+#include <QList>
 #include <QWidget>
 
 #include "commandhistory.h"
 
 namespace iwp { class DeviceModel; }
 class CommandEdit;
+class QCheckBox;
 class QComboBox;
 class QEvent;
 class QLabel;
 class QPlainTextEdit;
+class QTextCursor;
 class QPushButton;
 class QTabWidget;
 class QToolButton;
@@ -35,10 +38,19 @@ private:
     void focusInput();
     enum class Origin { LineInput, HexInput, Terminal };
 
+    struct LogEntry {
+        QString time;      // "12:00:01.123"
+        QString dir;       // "RX" / "TX"
+        QString text;
+    };
+
+
     QWidget *createLineTab();
     void transmit(const QByteArray &data, Origin origin);
     void received(const QByteArray &data);
     void append(const QString &prefix, const QByteArray &data);
+    void writeEntry(QTextCursor &c, const LogEntry &e) const;
+    void rerenderLog();
     void updateEnabled();
 
     // Line view: send a block of commands, history
@@ -62,6 +74,11 @@ private:
     QLabel *m_status;
     QTabWidget *m_tabs;
     QPlainTextEdit *m_log;
+    QCheckBox *m_showTime = nullptr;
+    QCheckBox *m_showDir = nullptr;
+    QCheckBox *m_colour = nullptr;
+    QCheckBox *m_special = nullptr;
+    QList<LogEntry> m_entries;   // what the log shows: it is redrawn when the markers are switched
     CommandEdit *m_input;
     QComboBox *m_ending;
     QComboBox *m_delay;

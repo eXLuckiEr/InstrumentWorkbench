@@ -48,7 +48,7 @@ private:
     QByteArray m_pending;
 };
 
-// Full terminal emulator: xterm.js running in Qt WebEngine. The page is created on first show.
+// Full terminal emulator: xterm.js running in Qt WebEngine. The page is created together with the widget (while hidden), so opening the tab does not flicker.
 class TerminalView : public QWidget
 {
     Q_OBJECT

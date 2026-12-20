@@ -12,6 +12,8 @@ iwp_add_plugin(iwp_console
         commandhistory.cpp
         historycore.h
         hexutil.h
+        logcolors.h
+        seqmatch.h
         hexutil.cpp
         hexview.h
         hexview.cpp)

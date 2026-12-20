@@ -44,6 +44,10 @@ void CommandHistory::load()
     m_prefs.clear();
     for (auto it = prefs.begin(); it != prefs.end(); ++it)
         m_prefs.insert(it.key(), it.value().toInt());
+    const QJsonObject texts = root.value(QStringLiteral("texts")).toObject();
+    m_texts.clear();
+    for (auto it = texts.begin(); it != texts.end(); ++it)
+        m_texts.insert(it.key(), it.value().toString());
     const int limit = qBound(10, m_prefs.value(QStringLiteral("limit"), kDefaultLimit), 10000);
     m_core = cmdhist::HistoryCore(std::size_t(limit));
 }
@@ -85,6 +89,10 @@ void CommandHistory::save() const
     for (auto it = m_prefs.cbegin(); it != m_prefs.cend(); ++it)
         prefs.insert(it.key(), it.value());
     root.insert(QStringLiteral("prefs"), prefs);
+    QJsonObject texts = root.value(QStringLiteral("texts")).toObject();
+    for (auto it = m_texts.cbegin(); it != m_texts.cend(); ++it)
+        texts.insert(it.key(), it.value());
+    root.insert(QStringLiteral("texts"), texts);
 
     QDir().mkpath(QFileInfo(m_path).absolutePath());
     QSaveFile f(m_path);
@@ -102,4 +110,14 @@ int CommandHistory::pref(const QString &name, int fallback) const
 void CommandHistory::setPref(const QString &name, int value)
 {
     m_prefs.insert(name, value);
+}
+
+QString CommandHistory::textPref(const QString &name) const
+{
+    return m_texts.value(name);
+}
+
+void CommandHistory::setTextPref(const QString &name, const QString &value)
+{
+    m_texts.insert(name, value);
 }

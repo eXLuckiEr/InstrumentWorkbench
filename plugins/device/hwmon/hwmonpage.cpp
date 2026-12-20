@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QSaveFile>
 #include <QComboBox>
 #include <QLabel>
@@ -71,6 +72,10 @@ HwmonPage::~HwmonPage() = default;   // here Ui::HwmonPage is a complete type
 void HwmonPage::build()
 {
     ui->setupUi(this);   // every widget of hwmonpage.ui is ui->objectName
+    // The system's fixed font: the family name "monospace" does not exist on macOS and Qt searches for it at start-up.
+    const QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    ui->sensorsEdit->setFont(mono);
+    ui->infoEdit->setFont(mono);
 
     ui->windowCombo->addItem(tr("10 s"), 10);
     ui->windowCombo->addItem(tr("30 s"), 30);

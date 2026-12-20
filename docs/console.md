@@ -6,8 +6,12 @@ One byte stream (any `stream` endpoint: UART, TCP, ...), three views, tabs on th
 |-----|------------|
 | **Line** | For SCPI-style work: log of received/sent text with time stamps; the input takes one command or a whole block (paste a sequence); history of sent blocks. See below. |
 | **Terminal** | A real terminal: every key goes to the device immediately, escape sequences (colours, cursor movement, vim, htop) work. Meant for a Linux console on a serial port. |
-| **Hex** | Hex dump of everything received and sent (16 bytes per row + ASCII), and a line to send raw bytes: `48 65 6C 6C 6F`, `0x48, 0x65`, `48:65`. |
+| **Hex** | Hex dump of everything received and sent (8, 16, 24 or 32 bytes per row, optional ASCII column; changing either redraws the whole dump, both are remembered), and a line to send raw bytes: `48 65 6C 6C 6F`, `0x48, 0x65`, `48:65`. |
 
+The terminal opens first unless you chose another view before; the last chosen view is remembered.
+The **Time** and **RX/TX** check boxes of the Line and Hex tabs hide the time stamp and the direction marker (the log is redrawn at once; in Hex, with both off there are no headers between the dumps). **Colours** tints the lines of received (green) and sent (blue) data, **Ctrl chars** marks CR, LF, Tab, ESC and Ctrl+C in colour (Line: `\r \n \t \e ^C`; Hex: the bytes `0D 0A 09 1B 03` and their dots in the text column). The choices are remembered.
+
+**Marking your own sequences (Hex tab).** The line appears under the check boxes when **Find** is ticked (off by default; the text is kept when you untick it) and takes hex bytes in the same notation as the send line, e.g. `AA 55` (a frame header); several sequences are separated by `|`: `AA 55 | 7E 01`. Every occurrence in the dump is painted (the first four sequences each in their own colour, up to 8 are accepted), also when it is split across two rows. A sequence that cannot be read turns the text red and is ignored. The dump is redrawn when you stop typing. Remembered like the other choices.
 All views see the same data; switching tabs loses nothing (the terminal buffers output until it is shown).
 
 ## Line view: command blocks and history
