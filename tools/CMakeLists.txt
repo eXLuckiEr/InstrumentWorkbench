@@ -21,7 +21,7 @@ function(iwp_add_core_test name)
     set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "ALL OK")
 endfunction()
 
-set(_root "${CMAKE_SOURCE_DIR}")
+set(_root "${PROJECT_SOURCE_DIR}")
 
 iwp_add_core_test(plotcore_test     INCLUDES "${_root}/sdk/src" OPTIONS -O2)
 iwp_add_core_test(historycore_test  INCLUDES "${_root}/plugins/device/console")

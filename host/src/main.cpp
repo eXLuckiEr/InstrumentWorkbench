@@ -38,6 +38,11 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_MACOS
     plugins.loadFrom(QDir::cleanPath(appDir + "/../PlugIns"));   // inside .app bundle
 #endif
+    // Plugins built elsewhere (closed plugins, see docs/private_plugins.md): folders listed in the
+    // environment variable IWP_PLUGIN_PATH, separated like PATH (":" on macOS/Linux, ";" on Windows).
+    const QString extra = qEnvironmentVariable("IWP_PLUGIN_PATH");
+    for (const QString &dir : extra.split(QDir::listSeparator(), Qt::SkipEmptyParts))
+        plugins.loadFrom(dir);
 
     // Every loaded plugin brings its own translations.
     for (const PluginManager::Info &info : plugins.infos()) {

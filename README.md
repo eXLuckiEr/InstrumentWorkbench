@@ -167,6 +167,7 @@ tools/      тесты логики, генератор значка, приме
 - [CAN](docs/can.md): монитор CAN / CAN FD, адаптер SLCAN (CANable), последовательности кадров
 - [Графики](docs/plot.md)
 - [Настройки, пароли, HTTP и SSH](docs/configuration.md)
+- [Закрытые плагины и спецсборки](docs/private_plugins.md): свой репозиторий с IWP как submodule, `IWP_PLUGIN_ROOTS`, `IWP_PLUGIN_PATH`
 - [Разработка](docs/development.md): переводы, ресурсы, значок приложения
 - [CI и релизы](docs/ci.md): GitHub Actions, упаковка, подпись
 

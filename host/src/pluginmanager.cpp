@@ -37,8 +37,14 @@ void PluginManager::loadFrom(const QString &directory)
         if (info.group.isEmpty())
             info.group = QStringLiteral("other");
 
+        const bool duplicate = std::any_of(m_infos.cbegin(), m_infos.cend(), [&](const Info &other) {
+            return other.loaded && other.id == info.id;
+        });
         if (meta.isEmpty()) {
             info.error = tr("not an IWP plugin (no metadata)");
+        } else if (duplicate) {
+            // The same plugin in two folders (plugins/ and IWP_PLUGIN_PATH): the first one wins.
+            info.error = tr("plugin \"%1\" is already loaded from another folder").arg(info.id);
         } else if (meta.value("apiVersion").toInt(-1) != IWP_API_VERSION) {
             info.error = tr("API version mismatch (plugin %1, host %2)")
                              .arg(meta.value("apiVersion").toInt(-1))
