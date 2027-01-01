@@ -15,6 +15,7 @@ class QPlainTextEdit;
 class QTextCursor;
 class QPushButton;
 class QTabWidget;
+class QTimer;
 class QToolButton;
 class HexView;
 #ifdef IWP_CONSOLE_TERMINAL
@@ -49,6 +50,7 @@ private:
     void transmit(const QByteArray &data, Origin origin);
     void received(const QByteArray &data);
     void append(const QString &prefix, const QByteArray &data);
+    void flushPendingLog();
     void writeEntry(QTextCursor &c, const LogEntry &e) const;
     void rerenderLog();
     void updateEnabled();
@@ -79,6 +81,8 @@ private:
     QCheckBox *m_colour = nullptr;
     QCheckBox *m_special = nullptr;
     QList<LogEntry> m_entries;   // what the log shows: it is redrawn when the markers are switched
+    QList<LogEntry> m_pendingEntries;
+    QTimer *m_logFlushTimer = nullptr;
     CommandEdit *m_input;
     QComboBox *m_ending;
     QComboBox *m_delay;

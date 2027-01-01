@@ -144,6 +144,11 @@ QWidget *ConsolePage::createLineTab()
     m_log->setMaximumBlockCount(10000);
     m_log->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
 
+    m_logFlushTimer = new QTimer(this);
+    m_logFlushTimer->setSingleShot(true);
+    m_logFlushTimer->setInterval(20);
+    connect(m_logFlushTimer, &QTimer::timeout, this, &ConsolePage::flushPendingLog);
+
     // history row
     m_historyBox = new QComboBox;
     m_historyBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -264,6 +269,8 @@ QWidget *ConsolePage::createLineTab()
     connect(clearHistoryBtn, &QPushButton::clicked, this, &ConsolePage::clearHistory);
     connect(loadBtn, &QPushButton::clicked, this, &ConsolePage::loadFile);
     connect(clearBtn, &QPushButton::clicked, this, [this] {
+        m_logFlushTimer->stop();
+        m_pendingEntries.clear();
         m_entries.clear();
         m_log->clear();
     });
@@ -547,16 +554,14 @@ void ConsolePage::writeEntry(QTextCursor &c, const LogEntry &e) const
     if (!head.isEmpty())
         c.insertText(head.join(QLatin1Char(' ')) + QLatin1Char(' '), QTextCharFormat());
 
-    QTextCharFormat mark;
-    mark.setForeground(logcolors::special(palette()));
-    mark.setFontWeight(QFont::Bold);
-    const bool marks = m_special->isChecked();
-    QString run;
-    auto flush = [&] {
-        if (!run.isEmpty())
-            c.insertText(run, QTextCharFormat());   // not the format of the mark before it
-        run.clear();
+    struct MarkRange {
+        int position;
+        int length;
     };
+    QList<MarkRange> ranges;
+    const bool marks = m_special->isChecked();
+    QString body;
+    body.reserve(e.text.size());
     for (const QChar ch : e.text) {
         const ushort u = ch.unicode();
         QString token;
@@ -569,15 +574,28 @@ void ConsolePage::writeEntry(QTextCursor &c, const LogEntry &e) const
         default: break;
         }
         if (token.isEmpty()) {
-            run += ch;
-        } else if (marks) {
-            flush();
-            c.insertText(token, mark);
+            body += ch;
         } else {
-            run += token;     // CR and LF are shown as text even without marks
+            if (marks)
+                ranges.append({int(body.size()), int(token.size())});
+            body += token;    // CR and LF are shown as text even without marks
         }
     }
-    flush();
+
+    // Insert the payload once, then paint only the control-token ranges.
+    const int bodyStart = c.position();
+    c.insertText(body, QTextCharFormat());
+    if (!ranges.isEmpty()) {
+        QTextCharFormat mark;
+        mark.setForeground(logcolors::special(palette()));
+        mark.setFontWeight(QFont::Bold);
+        for (const MarkRange &range : std::as_const(ranges)) {
+            c.setPosition(bodyStart + range.position);
+            c.setPosition(bodyStart + range.position + range.length, QTextCursor::KeepAnchor);
+            c.mergeCharFormat(mark);
+        }
+        c.setPosition(bodyStart + int(body.size()));
+    }
 }
 
 void ConsolePage::rerenderLog()
@@ -596,15 +614,34 @@ void ConsolePage::rerenderLog()
 
 void ConsolePage::append(const QString &prefix, const QByteArray &data)
 {
+    // Capture the packet time now, not when the UI timer eventually draws it.
+    m_pendingEntries.append({QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), prefix,
+                             QString::fromUtf8(data)});
+    if (!m_logFlushTimer->isActive())
+        m_logFlushTimer->start();
+}
+
+void ConsolePage::flushPendingLog()
+{
+    if (m_pendingEntries.isEmpty())
+        return;
+
     QScrollBar *sb = m_log->verticalScrollBar();
     const bool atBottom = sb->value() >= sb->maximum() - 2;
-    m_entries.append({QTime::currentTime().toString(QStringLiteral("HH:mm:ss.zzz")), prefix,
-                      QString::fromUtf8(data)});
-    if (m_entries.size() > m_log->maximumBlockCount())
-        m_entries.removeFirst();
+    QList<LogEntry> pending;
+    pending.swap(m_pendingEntries);
+
     QTextCursor c(m_log->document());
     c.movePosition(QTextCursor::End);
-    writeEntry(c, m_entries.last());
+    c.beginEditBlock();
+    for (const LogEntry &e : std::as_const(pending)) {
+        m_entries.append(e);
+        while (m_entries.size() > m_log->maximumBlockCount())
+            m_entries.removeFirst();
+        writeEntry(c, m_entries.last());
+    }
+    c.endEditBlock();
+
     if (atBottom)
         sb->setValue(sb->maximum());
 }
